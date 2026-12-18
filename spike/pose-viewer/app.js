@@ -591,8 +591,43 @@ addEventListener('keydown', (e) => {
 const loader = new MMDLoader();
 let vtuber = false, savedStudio = null;
 let vtuberBase = null, vtuberHair = [], lastFrame = 0;
+let vtuberPoseName = 'Clasped', vtuberFaceName = 'Neutral';
 const _idleE = new THREE.Euler(), _idleQ = new Q(), _idleTargetQ = new Q(), _idleTargetP = new V3();
-const VTUBER_IDLE_BONES = ['グルーブ', '上半身', '上半身2', '上半身3', '首', '頭', '両目', '左肩', '右肩', '左腕', '右腕', '左耳', '右耳'];
+const VTUBER_IDLE_BONES = ['グルーブ', '上半身', '上半身2', '上半身3', '首', '頭', '両目', '左肩', '右肩', '左腕', '右腕', '左ひじ', '右ひじ', '左手首', '右手首', '左耳', '右耳'];
+const VTUBER_POSES = {
+  Clasped() {
+    for (const s of ['左', '右']) limb(s, '腕', 'ひじ', '手首', [0.16, -0.95, 0.24], [0.36, -0.78, -0.45]);
+  },
+  Relaxed() {
+    for (const s of ['左', '右']) limb(s, '腕', 'ひじ', '手首', [0, -1, 0.15], [0.12, -1, 0.1]);
+  },
+  'Hand on chest'() {
+    limb('右', '腕', 'ひじ', '手首', [0.25, -0.88, 0.12], [0.45, 0.52, -0.72]);
+    limb('左', '腕', 'ひじ', '手首', [0.04, -1, 0.14], [0.12, -1, 0.08]);
+  },
+  'Hands on hips'() {
+    tilt('上半身', UP, BACK(), 3);
+    for (const s of ['左', '右']) limb(s, '腕', 'ひじ', '手首', [-0.22, -0.72, 0.65], [0.15, -0.35, -0.92]);
+  },
+  Thinking() {
+    limb('右', '腕', 'ひじ', '手首', [0.45, -0.68, 0.18], [0.25, 0.88, -0.42]);
+    limb('左', '腕', 'ひじ', '手首', [0.15, -0.95, 0.1], [0.45, -0.35, -0.82]);
+    tilt('頭', UP, LEFT, 6);
+  },
+  'Open / Smile'() {
+    for (const s of ['左', '右']) limb(s, '腕', 'ひじ', '手首', [0.12, -0.92, 0.28], [0.45, -0.75, 0.18]);
+    tilt('頭', UP, LEFT, -5);
+  },
+  Denial() {
+    limb('右', '腕', 'ひじ', '手首', [0.32, -0.78, 0.38], [0.48, 0.82, 0.18]);
+    limb('左', '腕', 'ひじ', '手首', [0, -1, 0.15], [0.12, -1, 0.1]);
+    tilt('頭', FWD, LEFT, 8);
+  },
+  Downcast() {
+    for (const s of ['左', '右']) limb(s, '腕', 'ひじ', '手首', [0.16, -0.95, 0.24], [0.36, -0.78, -0.45]);
+    tilt('首', FWD, DOWN(), 6); tilt('頭', FWD, DOWN(), 10);
+  },
+};
 const speech = createSpeech({ ready: () => !!mesh, setMouth: value => {
   if (!mesh || !vtuber) return;
   for (const vowel of ['あ', 'い', 'う', 'え', 'お']) setMorph(vowel, vowel === 'あ' ? value : 0);
@@ -635,11 +670,34 @@ function captureVtuberBase() {
     vtuberHair.push({ bone: b, base, depth: m ? Math.min(3, +m[1]) : 0, phase: (idx++ * 0.73) % (Math.PI * 2) });
   }
 }
+const FACE_MORPH_NAMES = [...new Set(Object.values(FACES).flatMap((f) => Object.keys(f)))];
+function refreshVtuberButtons() {
+  for (const b of $('vtuberPoses').children) b.classList.toggle('on', b.dataset.name === vtuberPoseName);
+  for (const b of $('vtuberFaces').children) b.classList.toggle('on', b.dataset.name === vtuberFaceName);
+}
+function applyVtuberPoseTarget(name) {
+  vtuberPoseName = name;
+  refreshVtuberButtons();
+  if (!mesh || !vtuber) return;
+  const prev = vtuberBase ? new Map([...vtuberBase.keys()].map((b) => [b, { q: b.quaternion.clone(), p: b.position.clone() }])) : null;
+  resetBones();
+  (VTUBER_POSES[name] || VTUBER_POSES.Clasped)();
+  solveGrants(); mesh.updateMatrixWorld(true);
+  captureVtuberBase();
+  if (prev) for (const [b, s] of prev) { b.quaternion.copy(s.q); b.position.copy(s.p); }
+}
+function setVtuberFace(name) {
+  vtuberFaceName = name;
+  refreshVtuberButtons();
+}
 function enterVtuberPose() {
   resetBones();
-  for (const side of ['左', '右']) limb(side, '腕', 'ひじ', '手首', [0, -1, 0.15], [0.15, -1, 0.12]);
-  mesh.morphTargetInfluences.fill(0); solveGrants(); mesh.updateMatrixWorld(true); frameFace();
+  (VTUBER_POSES[vtuberPoseName] || VTUBER_POSES.Clasped)();
+  mesh.morphTargetInfluences.fill(0);
+  for (const [k, v] of Object.entries(FACES[vtuberFaceName] || {})) setMorph(k, v);
+  solveGrants(); mesh.updateMatrixWorld(true); frameFace();
   captureVtuberBase();
+  refreshVtuberButtons();
 }
 function blendIdleRot(name, rx, ry, rz, alpha) {
   const b = byName.get(name), base = b && vtuberBase?.get(b);
@@ -650,6 +708,13 @@ function blendIdleRot(name, rx, ry, rz, alpha) {
 function tickVtuberIdle(now, dt) {
   if (!vtuberBase) return;
   const alpha = 1 - Math.exp(-dt * 5.5);
+  const targetFace = FACES[vtuberFaceName] || {};
+  for (const name of FACE_MORPH_NAMES) {
+    const idx = mesh.morphTargetDictionary[name];
+    if (idx === undefined) continue;
+    const goal = targetFace[name] || 0;
+    mesh.morphTargetInfluences[idx] += (goal - mesh.morphTargetInfluences[idx]) * alpha;
+  }
   if (!$('idleSway')?.checked) {
     for (const [b, base] of vtuberBase) { b.quaternion.slerp(base.q, alpha); b.position.lerp(base.p, alpha); }
     return;
@@ -673,6 +738,10 @@ function tickVtuberIdle(now, dt) {
   blendIdleRot('右肩', 0, 0, -breath * 0.65, alpha);
   blendIdleRot('左腕', 0, 0, -breath * 0.45, alpha);
   blendIdleRot('右腕', 0, 0, breath * 0.45, alpha);
+  blendIdleRot('左ひじ', 0, 0, 0, alpha);
+  blendIdleRot('右ひじ', 0, 0, 0, alpha);
+  blendIdleRot('左手首', 0, 0, 0, alpha);
+  blendIdleRot('右手首', 0, 0, 0, alpha);
   blendIdleRot('首', headPitch * 0.7, headYaw * 1.2, headRoll * 0.95, alpha);
   blendIdleRot('頭', headPitch * 1.25, headYaw * 2.1, headRoll * 1.9, alpha);
   blendIdleRot('両目', -headPitch * 0.35, -headYaw * 0.65 + 0.75 * Math.sin(now * 0.31 + 2.1), 0, alpha);
@@ -714,6 +783,15 @@ $('poseTab').onclick = () => switchTab(false);
 $('vtuberTab').onclick = () => switchTab(true);
 $('reframe').onclick = () => frameFace();
 $('vtuberZoom').oninput = () => { if (vtuber) setVtuberZoom(+$('vtuberZoom').value); };
+for (const n of Object.keys(VTUBER_POSES)) {
+  const b = document.createElement('button'); b.textContent = n; b.dataset.name = n;
+  b.onclick = () => applyVtuberPoseTarget(n); $('vtuberPoses').append(b);
+}
+for (const n of Object.keys(FACES)) {
+  const b = document.createElement('button'); b.textContent = n; b.dataset.name = n;
+  b.onclick = () => setVtuberFace(n); $('vtuberFaces').append(b);
+}
+refreshVtuberButtons();
 function load(url) {
   speech.stop(); savedStudio = null; vtuberBase = null; vtuberHair = [];
   $('status').textContent = 'Loading…';
