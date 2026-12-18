@@ -18,7 +18,11 @@ export function createNotifyQueue() {
       if (!items.length) return null;
       const taken = items;
       items = [];
-      const lineKind = taken.length === 1 ? taken[0].kind : 'several';
+      const lineKind = taken.length === 1
+        ? taken[0].kind
+        : taken.every((i) => i.kind === 'finished')
+          ? 'several'
+          : taken.some((i) => i.kind === 'permission') ? 'permission' : 'failed';
       return { lineKind, face: FACE[lineKind], items: taken };
     },
     size: () => items.length,
