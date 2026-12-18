@@ -6,7 +6,13 @@ export function createSpeech({ setMouth, ready }) {
   let generation = 0, clip = null, amount = 0, lastNow = 0, pending = null;
   let localState = 'loading', serverBusy = false, requesting = false;
   let playDone = null; // resolves the promise returned by play()
-  const local = () => $('speechEngine').value === 'local';
+  const allowLocal = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  if (!allowLocal) {
+    $('speechEngine').value = 'browser';
+    if ($('localVoiceControls')) $('localVoiceControls').hidden = true;
+    localState = 'offline';
+  }
+  const local = () => allowLocal && $('speechEngine').value === 'local';
   const status = text => { $('speechStatus').textContent = text; };
   function buttons() {
     $('speakText').disabled = !ready() || requesting || (local() ? localState !== 'ready' || serverBusy : !voices.length);
@@ -137,9 +143,13 @@ export function createSpeech({ setMouth, ready }) {
     } catch (e) { if (token === generation) { stop(); status('Could not play audio: ' + e.message); } }
   };
   synth?.addEventListener('voiceschanged', refreshVoices);
-  refreshVoices(); checkServer();
-  const poll = setInterval(checkServer, 3000);
-  addEventListener('pagehide', () => { clearInterval(poll); stop(); });
+  refreshVoices();
+  let poll = null;
+  if (allowLocal) {
+    checkServer();
+    poll = setInterval(checkServer, 3000);
+  }
+  addEventListener('pagehide', () => { if (poll) clearInterval(poll); stop(); });
   return {
     stop,
     // Play WAV/MP3 bytes with audio-driven lip-sync; resolves when playback ends or is stopped.
