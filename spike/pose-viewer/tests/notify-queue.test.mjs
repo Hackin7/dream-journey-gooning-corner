@@ -24,6 +24,18 @@ test('a burst becomes one several reaction', () => {
   assert.equal(q.size(), 0);
 });
 
+test('a burst of unfinished items does not announce several finished', () => {
+  const q = createNotifyQueue();
+  q.push(n('failed', 'a1', 'Build'));
+  q.push(n('permission', 'a2', 'Deploy'));
+  const r = q.next();
+  assert.deepEqual([r.lineKind, r.face, r.items.length], ['permission', 'Flustered', 2]);
+  q.push(n('failed', 'a3', 'Test 1'));
+  q.push(n('failed', 'a4', 'Test 2'));
+  const r2 = q.next();
+  assert.deepEqual([r2.lineKind, r2.face, r2.items.length], ['failed', 'Sad', 2]);
+});
+
 test('bubble lists at most five plus a remainder', () => {
   const items = Array.from({ length: 8 }, (_, i) => n('finished', 'a' + i, 'Task ' + i));
   const lines = bubbleLines(items);

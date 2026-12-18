@@ -41,6 +41,11 @@ class ValidationTests(unittest.TestCase):
             record_line(work, 'finished-1', 'original')
             self.assertNotIn('finished-1', stale_lines(work, 'original'))
             self.assertIn('finished-1', stale_lines(work, 'calm'))
+            ref1 = (work / 'clips/a.wav', 'old transcript')
+            ref2 = (work / 'clips/a.wav', 'corrected transcript')
+            record_line(work, 'finished-1', 'calm', ref1)
+            self.assertNotIn('finished-1', stale_lines(work, 'calm', ref1))
+            self.assertIn('finished-1', stale_lines(work, 'calm', ref2))
 
     def test_unrecorded_old_file_is_stale(self):
         with tempfile.TemporaryDirectory() as d:

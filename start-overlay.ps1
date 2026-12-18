@@ -6,7 +6,8 @@ function Test-VoiceServer { try { Invoke-RestMethod $status -TimeoutSec 1 | Out-
 
 if (-not (Test-VoiceServer)) {
   Write-Host 'Starting voice server…'
-  Start-Process powershell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'start-voice.ps1'), '-Port', $Port)
+  $voiceScript = Join-Path $PSScriptRoot 'start-voice.ps1'
+  Start-Process powershell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-File', "`"$voiceScript`"", '-Port', $Port)
   $deadline = (Get-Date).AddSeconds(60)
   while (-not (Test-VoiceServer)) {
     if ((Get-Date) -gt $deadline) { throw "Voice server did not start on port $Port within 60 s." }

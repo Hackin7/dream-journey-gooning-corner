@@ -5,6 +5,7 @@ Keeps all audio/data under the supplied dataset directory, never in tracked sour
 """
 import argparse
 from dataclasses import asdict
+import hashlib
 import html
 import json
 import os
@@ -100,9 +101,10 @@ def main():
             if end - start < .5 or not text:
                 continue
             number = len(records) + 1
-            clip_id = f'dj_story_{number:04}'
-            relative = 'clips/' + clip_id + '.wav'
             clip = audio[round(start*rate):round(end*rate)]
+            digest = hashlib.sha1(clip.tobytes()).hexdigest()[:8]
+            clip_id = f'dj_story_{number:04}_{digest}'
+            relative = 'clips/' + clip_id + '.wav'
             sf.write(str(root / relative), clip, rate, subtype='PCM_16')
             (clips / (clip_id + '.txt')).write_text(text, encoding='utf-8')
             flags = ['transcript_unreviewed', 'speaker_unverified', 'style_unlabelled']
