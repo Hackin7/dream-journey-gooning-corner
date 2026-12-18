@@ -474,6 +474,194 @@ function resetBones() {
   pins.clear(); props.clear(); mesh.updateMatrixWorld(true);
 }
 const BACK = () => FWD.clone().negate(), DOWN = () => UP.clone().negate();
+
+// ---------- body collision clearance & clothing/hair push-aside ----------
+let bodyColliders = [], softBones = [];
+const BODY_COLLIDER_RE = /^(下半身|上半身|上半身2|上半身3|首|頭|胸|Sp_Ch_Bust|腰|左足|右足|Sp_Hi_MSkirt|Sp_Wa_Belt)/i;
+const SOFT_BONE_RE = /^Sp_(He_Hair|He_Acc|Ch_Collrar|Ch_Ribbon|Ne_Frill|Wa_Belt|Hi_MSkirt)/i;
+const _colA = new V3(), _colB = new V3(), _colP = new V3(), _colD = new V3(), _colN = new V3(), _colQ = new Q(), _colW = new Q();
+
+function closestOnSeg(p, a, b, out) {
+  _colD.subVectors(b, a);
+  const lenSq = _colD.lengthSq();
+  const t = lenSq > 1e-8 ? THREE.MathUtils.clamp(_colP.subVectors(p, a).dot(_colD) / lenSq, 0, 1) : 0;
+  return out.copy(a).addScaledVector(_colD, t);
+}
+
+function buildCollisionRig() {
+  bodyColliders = [];
+  softBones = [];
+  if (!mesh) return;
+  mesh.updateMatrixWorld(true);
+  const rbs = mesh.geometry.userData.MMD?.rigidBodies || [];
+  for (const rb of rbs) {
+    if (rb.boneIndex < 0) continue;
+    const bone = bones[rb.boneIndex];
+    if (!bone || !BODY_COLLIDER_RE.test(bone.name)) continue;
+    const isCloth = /^Sp_(Hi_MSkirt|Wa_Belt)/i.test(bone.name);
+    if (rb.type !== 0 && !isCloth) continue;
+    const r = (rb.shapeType === 1 ? Math.min(rb.width, rb.depth) : rb.width) * (isCloth ? 0.75 : 1);
+    const halfH = rb.shapeType === 0 ? 0 : rb.shapeType === 2 ? rb.height * 0.5 : Math.max(0, rb.height - r);
+    if (r <= 0.05) continue;
+    const center = new V3(...rb.position);
+    const axis = new V3(0, 1, 0).applyEuler(new THREE.Euler(rb.rotation[0], rb.rotation[1], rb.rotation[2], 'ZXY')).multiplyScalar(halfH);
+    const a = center.clone().sub(axis);
+    const b = center.clone().add(axis);
+    bodyColliders.push({ bone, a, b, radius: r });
+  }
+  if (!bodyColliders.length) {
+    const addCap = (n1, n2, radius) => {
+      const b1 = byName.get(n1), b2 = byName.get(n2);
+      if (!b1 || !b2) return;
+      bodyColliders.push({ bone: b1, a: new V3(), b: b1.worldToLocal(wp(b2)), radius });
+    };
+    addCap('下半身', '上半身', 1.35);
+    addCap('上半身', '上半身2', 1.45);
+    addCap('上半身2', '首', 1.35);
+    const head = byName.get('頭');
+    if (head) bodyColliders.push({ bone: head, a: new V3(0, 0.9, 0), b: new V3(0, 0.9, 0), radius: 1.25 });
+  }
+  for (const b of bones) {
+    if (!SOFT_BONE_RE.test(b.name) || grantTargets.has(b)) continue;
+    const child = b.children.find((c) => c.isBone);
+    const localTail = child ? child.position.clone() : new V3(0, -1.2, 0);
+    if (localTail.lengthSq() < 0.04) localTail.set(0, -1.2, 0);
+    softBones.push({ bone: b, tailBone: child || null, localTail, radius: 0.48 });
+  }
+}
+
+function getArmSegments() {
+  const segs = [];
+  for (const s of ['左', '右']) {
+    const elbow = byName.get(s + 'ひじ'), wrist = byName.get(s + '手首');
+    if (!elbow || !wrist) continue;
+    const pe = wp(elbow), pw = wp(wrist);
+    const tip = byName.get(s + '中指３') || byName.get(s + '中指１');
+    const pt = tip ? wp(tip) : pw.clone().add(pw.clone().sub(pe).normalize().multiplyScalar(1.1));
+    segs.push({ a: pe, b: pw, r: 0.52 }, { a: pw, b: pt, r: 0.78 });
+  }
+  return segs;
+}
+
+function clearHandsFromBody(pad = 0.42) {
+  if (!mesh || !bodyColliders.length) return;
+  for (let iter = 0; iter < 4; iter++) {
+    mesh.updateMatrixWorld(true);
+    const worldCols = bodyColliders.map((c) => ({
+      a: c.a.clone().applyMatrix4(c.bone.matrixWorld),
+      b: c.b.clone().applyMatrix4(c.bone.matrixWorld),
+      r: c.radius,
+    }));
+    const arms = {};
+    for (const s of ['左', '右']) {
+      const upper = byName.get(s + '腕'), elbow = byName.get(s + 'ひじ'), wrist = byName.get(s + '手首');
+      if (!upper || !elbow || !wrist) continue;
+      const out = LEFT.clone().multiplyScalar(s === '左' ? 1 : -1);
+      const pu = wp(upper), pe = wp(elbow);
+      const upperPush = new V3();
+      for (const ptSample of [pu.clone().lerp(pe, 0.55), pe]) {
+        for (const c of worldCols) {
+          closestOnSeg(ptSample, c.a, c.b, _colA);
+          const dist = ptSample.distanceTo(_colA), need = c.r + pad * 0.8;
+          if (dist < need) {
+            _colN.subVectors(ptSample, _colA);
+            if (_colN.lengthSq() < 1e-6) _colN.copy(out); else _colN.normalize();
+            if (_colN.dot(FWD) < -0.15) _colN.addScaledVector(FWD, 0.45).addScaledVector(out, 0.55).normalize();
+            const pen = need - dist;
+            if (pen > upperPush.length()) upperPush.copy(_colN).multiplyScalar(pen);
+          }
+        }
+      }
+      if (upperPush.lengthSq() > 1e-5) {
+        aim(s + '腕', s + 'ひじ', pe.clone().add(upperPush).sub(pu).normalize());
+        mesh.updateMatrixWorld(true);
+      }
+      const pe2 = wp(elbow), pw = wp(wrist);
+      const tip = byName.get(s + '中指３') || byName.get(s + '中指１');
+      const pt = tip ? wp(tip) : pw.clone().add(pw.clone().sub(pe2).normalize().multiplyScalar(1.1));
+      const samples = [pe2.clone().lerp(pw, 0.45), pe2.clone().lerp(pw, 0.8), pw, pw.clone().lerp(pt, 0.55)];
+      arms[s] = { elbow: pe2, wrist: pw, palm: samples[3] };
+      const wristPush = new V3();
+      for (const ptSample of samples) {
+        for (const c of worldCols) {
+          closestOnSeg(ptSample, c.a, c.b, _colA);
+          const dist = ptSample.distanceTo(_colA), need = c.r + pad;
+          if (dist < need) {
+            _colN.subVectors(ptSample, _colA);
+            if (_colN.lengthSq() < 1e-6) _colN.copy(FWD); else _colN.normalize();
+            if (_colN.dot(FWD) < -0.1) _colN.addScaledVector(FWD, 0.65).addScaledVector(out, 0.35).normalize();
+            const pen = need - dist;
+            if (pen > wristPush.length()) wristPush.copy(_colN).multiplyScalar(pen);
+          }
+        }
+      }
+      if (wristPush.lengthSq() > 1e-5) {
+        aim(s + 'ひじ', s + '手首', pw.clone().add(wristPush).sub(pe2).normalize());
+      }
+    }
+    if (arms['左'] && arms['右']) {
+      const L = arms['左'], R = arms['右'];
+      const dPalm = L.palm.distanceTo(R.palm);
+      const dFore = closestOnSeg(L.wrist, R.elbow, R.wrist, _colA).distanceTo(L.wrist);
+      const sep = Math.min(dPalm, dFore);
+      if (sep < 0.82) {
+        const push = (0.82 - sep) * 0.52;
+        for (const s of ['左', '右']) {
+          const pe = wp(byName.get(s + 'ひじ')), pw = wp(byName.get(s + '手首'));
+          const out = LEFT.clone().multiplyScalar(s === '左' ? 1 : -1);
+          aim(s + 'ひじ', s + '手首', pw.addScaledVector(out, push).addScaledVector(FWD, push * 0.25).sub(pe).normalize());
+        }
+      }
+    }
+  }
+}
+
+function applySoftPush(alpha = 1, refMap = null) {
+  if (!mesh || !softBones.length) return;
+  mesh.updateMatrixWorld(true);
+  const segs = getArmSegments();
+  for (const sb of softBones) {
+    const b = sb.bone;
+    const refQ = refMap?.get(b);
+    const curQ = refQ ? b.quaternion.clone() : null;
+    if (refQ) { b.quaternion.copy(refQ); b.updateMatrixWorld(true); }
+    let targetQ = refQ ? refQ.clone() : b.quaternion.clone();
+    if (segs.length) {
+      const origin = wp(b);
+      const tip = sb.tailBone ? wp(sb.tailBone) : sb.localTail.clone().applyMatrix4(b.matrixWorld);
+      const dir = _colB.subVectors(tip, origin);
+      const len = dir.length();
+      if (len >= 1e-4) {
+        dir.divideScalar(len);
+        const mid = origin.clone().addScaledVector(dir, len * 0.65);
+        let pushX = 0, pushY = 0, pushZ = 0, maxT = 0;
+        for (const seg of segs) {
+          closestOnSeg(mid, seg.a, seg.b, _colA);
+          const dist = mid.distanceTo(_colA), reach = seg.r + sb.radius;
+          if (dist < reach) {
+            const t = 1 - dist / reach;
+            _colN.subVectors(mid, _colA);
+            if (_colN.lengthSq() < 1e-6) _colN.copy(FWD); else _colN.normalize();
+            pushX += _colN.x * t; pushY += _colN.y * t; pushZ += _colN.z * t;
+            if (t > maxT) maxT = t;
+          }
+        }
+        if (maxT > 0) {
+          const desired = dir.clone().add(new V3(pushX, pushY, pushZ).multiplyScalar(0.85)).normalize();
+          _colQ.setFromUnitVectors(dir, desired);
+          const angle = 2 * Math.acos(THREE.MathUtils.clamp(_colQ.w, -1, 1));
+          const maxAngle = 28 * DEG;
+          if (angle > maxAngle) _colQ.slerp(new Q(), 1 - maxAngle / angle);
+          b.parent.getWorldQuaternion(_colW);
+          targetQ = _colW.clone().invert().multiply(_colQ).multiply(_colW).multiply(targetQ);
+        }
+      }
+    }
+    if (curQ) b.quaternion.copy(curQ);
+    if (alpha >= 1) b.quaternion.copy(targetQ);
+    else b.quaternion.slerp(targetQ, alpha);
+  }
+}
 const PRESETS = {
   Rest() {},
   Running() {
@@ -523,7 +711,9 @@ const PRESETS = {
   },
 };
 function applyPreset(name) {
-  pushUndo(); resetBones(); PRESETS[name](); select(null); afterEdit();
+  pushUndo(); resetBones(); PRESETS[name]();
+  if (name !== 'Rest') { clearHandsFromBody(); applySoftPush(1); }
+  select(null); afterEdit();
 }
 for (const n of Object.keys(PRESETS)) { const b = document.createElement('button'); b.textContent = n; b.onclick = () => applyPreset(n); $('presets').append(b); }
 
@@ -665,12 +855,14 @@ function captureVtuberBase() {
     if (b) vtuberBase.set(b, { q: b.quaternion.clone(), p: b.position.clone() });
   }
   let idx = 0;
-  for (const b of bones) {
-    if (!/^Sp_He_(Hair|Acc)/i.test(b.name) || grantTargets.has(b)) continue;
+  for (const sb of softBones) {
+    const b = sb.bone;
     const base = { q: b.quaternion.clone(), p: b.position.clone() };
     vtuberBase.set(b, base);
-    const m = b.name.match(/_(\d+)$/);
-    vtuberHair.push({ bone: b, base, depth: m ? Math.min(3, +m[1]) : 0, phase: (idx++ * 0.73) % (Math.PI * 2) });
+    if (/^Sp_He_(Hair|Acc)/i.test(b.name)) {
+      const m = b.name.match(/_(\d+)$/);
+      vtuberHair.push({ bone: b, base, depth: m ? Math.min(3, +m[1]) : 0, phase: (idx++ * 0.73) % (Math.PI * 2) });
+    }
   }
 }
 const FACE_MORPH_NAMES = [...new Set(Object.values(FACES).flatMap((f) => Object.keys(f)))];
@@ -686,6 +878,7 @@ function applyVtuberPoseTarget(name) {
   const prev = vtuberBase ? new Map([...vtuberBase.keys()].map((b) => [b, { q: b.quaternion.clone(), p: b.position.clone() }])) : null;
   resetBones();
   (VTUBER_POSES[name] || VTUBER_POSES.Clasped)();
+  if ($('avoidClipping')?.checked) clearHandsFromBody();
   solveGrants(); mesh.updateMatrixWorld(true);
   captureVtuberBase();
   if (prev) for (const [b, s] of prev) { b.quaternion.copy(s.q); b.position.copy(s.p); }
@@ -697,10 +890,12 @@ function setVtuberFace(name) {
 function enterVtuberPose() {
   resetBones();
   (VTUBER_POSES[vtuberPoseName] || VTUBER_POSES.Clasped)();
+  if ($('avoidClipping')?.checked) clearHandsFromBody();
   mesh.morphTargetInfluences.fill(0);
   for (const [k, v] of Object.entries(FACES[vtuberFaceName] || {})) setMorph(k, v);
   solveGrants(); mesh.updateMatrixWorld(true); frameFace();
   captureVtuberBase();
+  if ($('avoidClipping')?.checked) applySoftPush(1);
   refreshVtuberButtons();
 }
 function blendIdleRot(name, rx, ry, rz, alpha) {
@@ -719,8 +914,18 @@ function tickVtuberIdle(now, dt) {
     const goal = talking && FACE_MOUTH_MORPHS.has(name) ? 0 : (targetFace[name] || 0);
     mesh.morphTargetInfluences[idx] += (goal - mesh.morphTargetInfluences[idx]) * alpha;
   }
+  const avoid = $('avoidClipping')?.checked;
   if (!$('idleSway')?.checked) {
-    for (const [b, base] of vtuberBase) { b.quaternion.slerp(base.q, alpha); b.position.lerp(base.p, alpha); }
+    const softSet = avoid ? new Set(softBones.map((sb) => sb.bone)) : null;
+    for (const [b, base] of vtuberBase) {
+      b.position.lerp(base.p, alpha);
+      if (!softSet || !softSet.has(b)) b.quaternion.slerp(base.q, alpha);
+    }
+    if (avoid) {
+      const refMap = new Map();
+      for (const sb of softBones) { const base = vtuberBase.get(sb.bone); if (base) refMap.set(sb.bone, base.q); }
+      applySoftPush(alpha, refMap);
+    }
     return;
   }
   const breath = Math.sin(now * 1.15);
@@ -754,13 +959,21 @@ function tickVtuberIdle(now, dt) {
   blendIdleRot('左耳', 0, 0, 0.7 * Math.sin(now * 0.7 + 0.4) + 2.4 * earPulse(1.2, 6.8), alpha);
   blendIdleRot('右耳', 0, 0, -(0.7 * Math.sin(now * 0.75 + 1.9) + 2.4 * earPulse(4.1, 8.3)), alpha);
 
+  const refMap = new Map();
   for (const h of vtuberHair) {
     const lag = h.depth * 0.32, amp = 0.65 + h.depth * 0.4;
     const rz = (-Math.sin((now - lag) * 0.52 + h.phase * 0.15) - 0.3 * Math.sin((now - lag) * 1.15 + h.phase)) * amp;
     const rx = Math.sin((now - lag) * 0.8 + h.phase * 0.7) * amp * 0.3;
-    _idleTargetQ.copy(h.base.q).multiply(_idleQ.setFromEuler(_idleE.set(rx * DEG, 0, rz * DEG, 'XYZ')));
-    h.bone.quaternion.slerp(_idleTargetQ, alpha);
+    const q = h.base.q.clone().multiply(_idleQ.setFromEuler(_idleE.set(rx * DEG, 0, rz * DEG, 'XYZ')));
+    if (avoid) refMap.set(h.bone, q); else h.bone.quaternion.slerp(q, alpha);
   }
+  for (const sb of softBones) {
+    if (refMap.has(sb.bone)) continue;
+    const base = vtuberBase.get(sb.bone);
+    if (!base) continue;
+    if (avoid) refMap.set(sb.bone, base.q); else sb.bone.quaternion.slerp(base.q, alpha);
+  }
+  if (avoid) applySoftPush(alpha, refMap);
 }
 function switchTab(next) {
   if (next === vtuber) return;
@@ -787,6 +1000,7 @@ $('poseTab').onclick = () => switchTab(false);
 $('vtuberTab').onclick = () => switchTab(true);
 $('reframe').onclick = () => frameFace();
 $('vtuberZoom').oninput = () => { if (vtuber) setVtuberZoom(+$('vtuberZoom').value); };
+$('avoidClipping').onchange = () => { if (vtuber) applyVtuberPoseTarget(vtuberPoseName); };
 for (const n of Object.keys(VTUBER_POSES)) {
   const b = document.createElement('button'); b.textContent = n; b.dataset.name = n;
   b.onclick = () => applyVtuberPoseTarget(n); $('vtuberPoses').append(b);
@@ -797,7 +1011,7 @@ for (const n of Object.keys(FACES)) {
 }
 refreshVtuberButtons();
 function load(url) {
-  speech.stop(); savedStudio = null; vtuberBase = null; vtuberHair = [];
+  speech.stop(); savedStudio = null; vtuberBase = null; vtuberHair = []; bodyColliders = []; softBones = [];
   $('status').textContent = 'Loading…';
   if (mesh) { tc.detach(); scene.remove(mesh); }
   loader.load(url, (m) => {
@@ -824,7 +1038,7 @@ function load(url) {
       add('ひじ', '手首', FWD, 150);
     }
     pins.clear(); undoStack.length = 0; redoStack.length = 0; selected = null;
-    buildOverlay(); renderColls(); renderTree(); renderMorphs(); refreshFields(); frontCam();
+    buildCollisionRig(); buildOverlay(); renderColls(); renderTree(); renderMorphs(); refreshFields(); frontCam();
     $('status').textContent = `${bones.length} bones · ${Object.keys(mesh.morphTargetDictionary).length} morphs`;
     speech.loaded(); if (vtuber) { enterVtuberPose(); overlay.visible = false; }
     if (OVERLAY) overlayModelReady();
