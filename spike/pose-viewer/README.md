@@ -48,3 +48,16 @@ session finishes, needs your permission, or fails.
   Tray icon: Mute voice, Hide/Show, Quit.
 - **Testing without Paseo:** `curl -X POST http://127.0.0.1:9870/api/notify -H "Content-Type: application/json" -d '{"kind":"finished","agentId":"t1","title":"Test","project":"demo","at":"x"}'`
 - **Limits:** the overlay URL is fixed to port 9870 in the plugin.
+
+Hover over the overlay to show the left/right character arrows. The order is Dream Journey,
+Dream Journey (casual), Dream Journey (Christmas), Emu, Kanade, then back to Dream Journey. The selected character and
+window position are remembered across restarts. Emu and Kanade use their downloaded Live2D
+unit outfits, with physics, blinking, notification expressions and audio-driven mouth movement.
+The notification lines still use the existing Dream Journey voice; separate character voices
+have not been configured.
+
+The Live2D models are in `models/live2d/`, and their browser runtimes are vendored in
+`vendor/live2d/`, so this renderer needs no CDN connection. Preview it directly at
+`http://127.0.0.1:9870/live2d.html?overlay=1&character=emu` (or `character=kanade`).
+The download manifest records source files skipped by the viewer; the selected standing pose
+and all four configured expressions are present for both characters.

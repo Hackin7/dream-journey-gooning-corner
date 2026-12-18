@@ -23,6 +23,7 @@ VIEWER = PROJECT / 'spike' / 'pose-viewer'
 STATE = {'state': 'loading', 'message': 'Loading local voice model…'}
 LOCK = threading.Lock()
 ENGINE = None
+ACTIVE_MODEL = 'original'
 WORK = None
 HUB = NotifyHub()
 
@@ -82,11 +83,42 @@ def load_engine():
         STATE.update(state='error', message='Voice model failed to load. Check the server terminal.')
 
 
-def synthesize(text, speed=1, style='original'):
+def model_paths(model):
+    if model == 'original':
+        base = WORK / 'GPT-SoVITS/GPT_SoVITS/pretrained_models/gsv-v2final-pretrained'
+        return base / 's1bert25hz-5kh-longer-epoch=12-step=369668.ckpt', base / 's2G2333k.pth'
+    if model == 'dj-v1':
+        base = WORK / 'dj-v1/selected'
+        return base / 'gpt.ckpt', base / 'sovits.pth'
+    raise ValueError('Unknown voice model')
+
+
+def available_models():
+    models = {'original': 'Original GPT-SoVITS'}
+    if WORK and all(p.is_file() for p in model_paths('dj-v1')):
+        models['dj-v1'] = 'Dream Journey v1 · fine-tuned'
+    return models
+
+
+def select_model(model):
+    """Caller holds LOCK. A partially loaded pair must never be reused."""
+    global ACTIVE_MODEL
+    if ACTIVE_MODEL == model:
+        return
+    gpt, sovits = model_paths(model)
+    ACTIVE_MODEL = None
+    ENGINE.init_t2s_weights(str(gpt))
+    ENGINE.init_vits_weights(str(sovits))
+    ENGINE.prompt_cache['ref_audio_path'] = None
+    ACTIVE_MODEL = model
+
+
+def synthesize(text, speed=1, style='original', model='original'):
     """Run GPT-SoVITS for one line and return WAV bytes. Caller holds LOCK."""
     import numpy as np
     import soundfile as sf
     reference, prompt = reference_for(WORK, style)
+    select_model(model)
     inputs = dict(text=text, text_lang='all_ja', ref_audio_path=str(reference),
                   prompt_text=prompt,
                   prompt_lang='all_ja', seed=42, batch_size=1, text_split_method='cut0',
@@ -149,7 +181,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         path = urlsplit(self.path).path
         if path == '/api/status':
-            self.respond(200, {**STATE, 'busy': LOCK.locked(), 'max_chars': 400})
+            self.respond(200, {**STATE, 'busy': LOCK.locked(), 'max_chars': 400, 'models': available_models()})
         elif path == '/api/voice-data':
             self.respond(200, {'clips': records(WORK)})
         elif path == '/api/voice-styles':
@@ -239,6 +271,10 @@ class Handler(SimpleHTTPRequestHandler):
             if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not 0.5 <= speed <= 1.5:
                 raise ValueError('Speed must be between 0.5 and 1.5')
             style = data.get('style', 'original')
+            model = data.get('model', 'original')
+            if not isinstance(model, str) or model not in available_models():
+                self.respond(400, {'error': 'Selected voice model is unavailable'})
+                return
             if not isinstance(style, str):
                 raise ValueError('Invalid emotion')
             reference_for(WORK, style)
@@ -252,7 +288,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.respond(409, {'error': 'Voice model is busy. Wait a moment and try again.'})
             return
         try:
-            self.respond(200, synthesize(text.strip(), speed, style), 'audio/wav')
+            self.respond(200, synthesize(text.strip(), speed, style, model), 'audio/wav')
         except Exception:
             import traceback
             traceback.print_exc()

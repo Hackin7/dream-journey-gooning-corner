@@ -6,5 +6,7 @@ contextBridge.exposeInMainWorld('overlayBridge', {
   dragStart: () => ipcRenderer.send('overlay:drag-start'),
   dragEnd: () => ipcRenderer.send('overlay:drag-end'),
   openAgent: (agentId) => ipcRenderer.send('overlay:open-agent', String(agentId)),
+  saveCharacter: (id) => ipcRenderer.send('overlay:character', String(id)),
+  getMute: () => ipcRenderer.invoke('overlay:get-mute'),
   onMute: (callback) => ipcRenderer.on('overlay:mute', (_event, muted) => callback(!!muted)),
 });

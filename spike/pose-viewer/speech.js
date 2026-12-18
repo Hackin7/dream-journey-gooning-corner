@@ -12,6 +12,7 @@ export function createSpeech({ setMouth, ready }) {
     $('speakText').disabled = !ready() || requesting || (local() ? localState !== 'ready' || serverBusy : !voices.length);
     $('voiceSel').disabled = local();
     $('voiceEmotion').disabled = !local();
+    $('voiceModel').disabled = !local() || requesting;
     $('playClip').disabled = !clip || !ready();
   }
   function refreshVoices() {
@@ -28,6 +29,14 @@ export function createSpeech({ setMouth, ready }) {
       if (!response.ok) throw new Error('Unavailable');
       const data = await response.json();
       localState = data.state; serverBusy = data.busy;
+      const models = data.models || { original: 'Original GPT-SoVITS' };
+      const model = $('voiceModel'), signature = JSON.stringify(models);
+      if (model.dataset.models !== signature) {
+        const prior = model.value;
+        model.replaceChildren(...Object.entries(models).map(([id, label]) => new Option(label, id)));
+        if (Object.hasOwn(models, prior)) model.value = prior;
+        model.dataset.models = signature;
+      }
       const stylesResponse = await fetch('/api/voice-styles', { signal: AbortSignal.timeout(4000), cache: 'no-store' });
       if (stylesResponse.ok) {
         const { styles } = await stylesResponse.json();
@@ -87,7 +96,7 @@ export function createSpeech({ setMouth, ready }) {
         if (token !== generation) return;
         const response = await fetch('/api/tts', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
-          body: JSON.stringify({ text, speed: +$('speechRate').value, style: $('voiceEmotion').value })
+          body: JSON.stringify({ text, speed: +$('speechRate').value, style: $('voiceEmotion').value, model: $('voiceModel').value })
         });
         if (!response.ok) {
           const data = await response.json().catch(() => ({}));

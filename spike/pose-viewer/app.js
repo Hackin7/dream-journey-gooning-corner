@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { MMDLoader } from 'three/addons/loaders/MMDLoader.js';
 import { createSpeech } from './speech.js';
-import { startOverlay } from './overlay.js';
+import { startOverlay, loadCharacters } from './overlay.js';
 
 const $ = (id) => document.getElementById(id);
 const V3 = THREE.Vector3, Q = THREE.Quaternion;
@@ -1048,7 +1048,7 @@ function load(url) {
 $('modelSel').onchange = (e) => load(e.target.value);
 
 // ---------- overlay mode ----------
-let overlayActive = false, overlayStarted = false, lastRender = 0;
+let overlayActive = false, overlayStarted = false, lastRender = 0, overlayCharacters = null;
 function frameWaistUp() {
   const head = byName.get('頭'), waist = byName.get('上半身');
   if (!head || !waist) return frameFace();
@@ -1082,9 +1082,10 @@ function overlayModelReady() {
       ray.setFromCamera(ndc, camera);
       return ray.intersectObject(mesh, false).length > 0;
     },
-  });
+  }, overlayCharacters);
 }
-if (OVERLAY) { document.body.classList.add('overlay'); switchTab(true); }
+if (OVERLAY) document.body.classList.add('overlay');
+switchTab(true);
 
 renderer.setAnimationLoop((t) => {
   const now = t / 1000;
@@ -1098,4 +1099,5 @@ renderer.setAnimationLoop((t) => {
   if (mesh) { tickAnims(now); if (vtuber) { speech.tick(now); tickVtuberIdle(now, dt); } solveGrants(); updateOverlay(); }
   orbit.update(); renderer.render(scene, camera);
 });
-load($('modelSel').value);
+if (OVERLAY) loadCharacters().then((characters) => { overlayCharacters = characters; load(characters.current.model); });
+else load($('modelSel').value);

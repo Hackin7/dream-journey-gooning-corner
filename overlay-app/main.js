@@ -5,6 +5,7 @@ const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
 const { agentLink } = require('./paseo-link.js');
+const characters = require('../spike/pose-viewer/characters.json');
 
 const OVERLAY_URL = process.env.OVERLAY_URL || 'http://127.0.0.1:9870/?overlay=1';
 const WIDTH = 360, HEIGHT = 480, MARGIN = 12;
@@ -15,6 +16,24 @@ let win = null, tray = null, dragTimer = null, muted = false;
 const PASEO_HOME = process.env.PASEO_HOME || path.join(os.homedir(), '.paseo');
 const PASEO_EXE = process.env.PASEO_EXE || path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Paseo', 'Paseo.exe');
 const positionFile = () => path.join(app.getPath('userData'), 'position.json');
+const characterFile = () => path.join(app.getPath('userData'), 'character.json');
+const CHARACTER_ID = /^[a-z0-9-]{1,60}$/;
+
+// Start on the character picked last time (the page validates it against characters.json).
+function startUrl() {
+  try {
+    const { id } = JSON.parse(fs.readFileSync(characterFile(), 'utf8'));
+    if (CHARACTER_ID.test(id)) {
+      const url = new URL(OVERLAY_URL);
+      if (characters.find((character) => character.id === id)?.renderer === 'live2d') {
+        url.pathname = new URL('./live2d.html', url).pathname;
+      }
+      url.searchParams.set('character', id);
+      return url.toString();
+    }
+  } catch { /* nothing saved yet */ }
+  return OVERLAY_URL;
+}
 
 function initialPosition() {
   try {
@@ -67,10 +86,10 @@ function createWindow() {
   win.webContents.on('will-navigate', (event, url) => { if (new URL(url).origin !== origin) event.preventDefault(); });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('did-fail-load', (_e, _code, _desc, _url, isMainFrame) => {
-    if (isMainFrame) setTimeout(() => win.loadURL(OVERLAY_URL), 3000); // voice server not up yet
+    if (isMainFrame) setTimeout(() => win.loadURL(startUrl()), 3000); // voice server not up yet
   });
   win.once('ready-to-show', () => win.showInactive());
-  win.loadURL(OVERLAY_URL);
+  win.loadURL(startUrl());
 
   if (capturePath) setTimeout(async () => {
     fs.writeFileSync(capturePath, (await win.webContents.capturePage()).toPNG());
@@ -86,6 +105,10 @@ ipcMain.on('overlay:open-agent', (_e, agentId) => {
   if (!link || !fs.existsSync(PASEO_EXE)) return;
   spawn(PASEO_EXE, [link], { detached: true, stdio: 'ignore' }).unref();
 });
+ipcMain.on('overlay:character', (_e, id) => {
+  if (CHARACTER_ID.test(id)) fs.writeFileSync(characterFile(), JSON.stringify({ id }));
+});
+ipcMain.handle('overlay:get-mute', () => muted);
 ipcMain.on('overlay:interactive', (_e, on) => {
   win.setIgnoreMouseEvents(!on, { forward: true });
 });
