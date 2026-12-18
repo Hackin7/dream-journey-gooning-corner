@@ -588,7 +588,11 @@ addEventListener('keydown', (e) => {
 // ---------- loading ----------
 const loader = new MMDLoader();
 let vtuber = false, savedStudio = null;
+let vtuberBase = null, vtuberHair = [], speechMouth = 0;
+const _idleE = new THREE.Euler(), _idleQ = new Q();
+const VTUBER_IDLE_BONES = ['グルーブ', '上半身', '上半身2', '上半身3', '首', '頭', '両目', '左肩', '右肩', '左腕', '右腕', '左耳', '右耳'];
 const speech = createSpeech({ ready: () => !!mesh, setMouth: value => {
+  speechMouth = value;
   if (!mesh || !vtuber) return;
   for (const vowel of ['あ', 'い', 'う', 'え', 'お']) setMorph(vowel, vowel === 'あ' ? value : 0);
 } });
@@ -599,10 +603,71 @@ function frameFace() {
   target.y -= 0.6;
   setCam(target.clone().addScaledVector(FWD, 10).add(new V3(0, 0.3, 0)), target);
 }
+function captureVtuberBase() {
+  vtuberBase = new Map();
+  vtuberHair = [];
+  for (const name of VTUBER_IDLE_BONES) {
+    const b = byName.get(name);
+    if (b) vtuberBase.set(b, { q: b.quaternion.clone(), p: b.position.clone() });
+  }
+  let idx = 0;
+  for (const b of bones) {
+    if (!/^Sp_He_(Hair|Acc)/i.test(b.name) || grantTargets.has(b)) continue;
+    const base = { q: b.quaternion.clone(), p: b.position.clone() };
+    vtuberBase.set(b, base);
+    const m = b.name.match(/_(\d+)$/);
+    vtuberHair.push({ bone: b, base, depth: m ? Math.min(3, +m[1]) : 0, phase: (idx++ * 0.73) % (Math.PI * 2) });
+  }
+}
 function enterVtuberPose() {
   resetBones();
   for (const side of ['左', '右']) limb(side, '腕', 'ひじ', '手首', [0, -1, 0.15], [0.15, -1, 0.12]);
   mesh.morphTargetInfluences.fill(0); solveGrants(); mesh.updateMatrixWorld(true); frameFace();
+  captureVtuberBase();
+}
+function addIdleRot(name, rx, ry, rz) {
+  const b = byName.get(name), base = b && vtuberBase?.get(b);
+  if (!base) return;
+  b.quaternion.copy(base.q).multiply(_idleQ.setFromEuler(_idleE.set(rx * DEG, ry * DEG, rz * DEG, 'XYZ')));
+}
+function tickVtuberIdle(now) {
+  if (!vtuberBase) return;
+  if (!$('idleSway')?.checked) {
+    for (const [b, base] of vtuberBase) { b.quaternion.copy(base.q); b.position.copy(base.p); }
+    return;
+  }
+  const boost = 1 + speechMouth * 0.35;
+  const breath = Math.sin(now * 1.45);
+  const sway = (0.65 * Math.sin(now * 0.72) + 0.35 * Math.sin(now * 1.19 + 1.3)) * boost;
+  const headYaw = (0.6 * Math.sin(now * 0.53 + 0.7) + 0.4 * Math.sin(now * 0.91 + 2.4)) * boost;
+  const headRoll = (0.65 * Math.sin(now * 0.64 + 1.8) + 0.35 * Math.sin(now * 1.07 + 0.2)) * boost;
+  const headPitch = 0.55 * Math.sin(now * 0.83 + 0.5) + 0.45 * Math.sin(now * 1.45 - 0.4);
+  const talkNod = speechMouth * 1.6 * Math.sin(now * 4.5);
+
+  const groove = byName.get('グルーブ'), gBase = groove && vtuberBase.get(groove);
+  if (gBase) groove.position.set(gBase.p.x + sway * 0.12, gBase.p.y + breath * 0.045, gBase.p.z);
+
+  addIdleRot('上半身', breath * 0.45, sway * 0.8, sway * 1.1);
+  addIdleRot('上半身2', breath * 0.85, sway * 0.4, sway * 0.85);
+  addIdleRot('上半身3', breath * 0.65, 0, sway * 0.45);
+  addIdleRot('左肩', 0, 0, breath * 0.75);
+  addIdleRot('右肩', 0, 0, -breath * 0.75);
+  addIdleRot('左腕', 0, 0, -breath * 0.55);
+  addIdleRot('右腕', 0, 0, breath * 0.55);
+  addIdleRot('首', headPitch * 0.8, headYaw * 1.4, headRoll * 1.1);
+  addIdleRot('頭', headPitch * 1.5 + talkNod, headYaw * 2.4, headRoll * 2.2);
+  addIdleRot('両目', -headPitch * 0.4, -headYaw * 0.7 + 0.9 * Math.sin(now * 0.37 + 2.1), 0);
+
+  const earPulse = (phase, period) => { const u = (now + phase) % period; return u < 0.35 ? Math.sin((u / 0.35) * Math.PI) : 0; };
+  addIdleRot('左耳', 0, 0, 0.8 * Math.sin(now * 0.9 + 0.4) + 3.0 * earPulse(1.2, 6.4));
+  addIdleRot('右耳', 0, 0, -(0.8 * Math.sin(now * 0.95 + 1.9) + 3.0 * earPulse(4.1, 7.9)));
+
+  for (const h of vtuberHair) {
+    const lag = h.depth * 0.28, amp = 0.75 + h.depth * 0.45;
+    const rz = (-Math.sin((now - lag) * 0.72 + h.phase * 0.15) - 0.35 * Math.sin((now - lag) * 1.65 + h.phase)) * amp;
+    const rx = Math.sin((now - lag) * 1.1 + h.phase * 0.7) * amp * 0.35;
+    h.bone.quaternion.copy(h.base.q).multiply(_idleQ.setFromEuler(_idleE.set(rx * DEG, 0, rz * DEG, 'XYZ')));
+  }
 }
 function switchTab(next) {
   if (next === vtuber) return;
@@ -626,7 +691,7 @@ $('poseTab').onclick = () => switchTab(false);
 $('vtuberTab').onclick = () => switchTab(true);
 $('reframe').onclick = frameFace;
 function load(url) {
-  speech.stop(); savedStudio = null;
+  speech.stop(); savedStudio = null; vtuberBase = null; vtuberHair = [];
   $('status').textContent = 'Loading…';
   if (mesh) { tc.detach(); scene.remove(mesh); }
   loader.load(url, (m) => {
@@ -662,7 +727,7 @@ function load(url) {
 $('modelSel').onchange = (e) => load(e.target.value);
 
 renderer.setAnimationLoop((t) => {
-  if (mesh) { tickAnims(t / 1000); if (vtuber) speech.tick(t / 1000); solveGrants(); updateOverlay(); }
+  if (mesh) { tickAnims(t / 1000); if (vtuber) { speech.tick(t / 1000); tickVtuberIdle(t / 1000); } solveGrants(); updateOverlay(); }
   orbit.update(); renderer.render(scene, camera);
 });
 load($('modelSel').value);

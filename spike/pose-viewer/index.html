@@ -136,7 +136,10 @@
 </style>
 <aside id="speechPanel" aria-label="VTuber speech">
   <h2>Dream Journey</h2><p>A little time together.</p>
-  <button id="reframe">Face camera</button>
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <button id="reframe">Face camera</button>
+    <label style="display:inline-flex;align-items:center;gap:6px;margin:10px 0 0"><input id="idleSway" type="checkbox" checked> Idle sway</label>
+  </div>
   <label for="speechText">What should she say?</label>
   <textarea id="speechText" rows="5" maxlength="2000" lang="ja">こんにちは。今日は何をお話ししましょうか。</textarea>
   <label for="voiceSel">Japanese voice</label><select id="voiceSel"></select>
