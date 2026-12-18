@@ -102,14 +102,18 @@ def synthesize(text, speed=1, style='original'):
 def generate_missing_lines():
     """(Re)generate overlay lines that are missing or stale, preferring an approved calm reference."""
     style = PREFERRED_STYLE if PREFERRED_STYLE in style_references(WORK) else 'original'
-    for name in stale_lines(WORK, style):
+    try:
+        ref = reference_for(WORK, style)
+    except (ValueError, OSError):
+        ref = None
+    for name in stale_lines(WORK, style, ref):
         try:
             with LOCK:
                 audio = synthesize(LINES[name], 1, style)
             path = line_path(WORK, name)
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(audio)
-            record_line(WORK, name, style)
+            record_line(WORK, name, style, ref)
             print('Generated voice line', name, 'with style', style, flush=True)
         except Exception:
             import traceback

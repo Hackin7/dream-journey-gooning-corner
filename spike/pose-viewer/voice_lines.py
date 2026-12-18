@@ -37,22 +37,25 @@ def _manifest(work: Path) -> dict:
         return {}
 
 
-def _signature(name: str, style: str) -> dict:
-    return {'text': LINES[name], 'style': style, 'sampling': SAMPLING}
+def _signature(name: str, style: str, ref=None) -> dict:
+    sig = {'text': LINES[name], 'style': style, 'sampling': SAMPLING}
+    if ref is not None:
+        sig['ref'] = {'audio': str(ref[0]), 'text': ref[1]}
+    return sig
 
 
 def available_lines(work: Path):
     return [name for name in LINES if line_path(work, name).is_file()]
 
 
-def stale_lines(work: Path, style: str):
-    """Lines whose WAV is missing or was generated with different text, style or sampling."""
+def stale_lines(work: Path, style: str, ref=None):
+    """Lines whose WAV is missing or was generated with different text, style, reference or sampling."""
     recorded = _manifest(work)
     return [name for name in LINES
-            if not line_path(work, name).is_file() or recorded.get(name) != _signature(name, style)]
+            if not line_path(work, name).is_file() or recorded.get(name) != _signature(name, style, ref)]
 
 
-def record_line(work: Path, name: str, style: str) -> None:
+def record_line(work: Path, name: str, style: str, ref=None) -> None:
     recorded = _manifest(work)
-    recorded[name] = _signature(name, style)
+    recorded[name] = _signature(name, style, ref)
     _manifest_path(work).write_text(json.dumps(recorded, ensure_ascii=False, indent=1), encoding='utf-8')
