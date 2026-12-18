@@ -13,6 +13,64 @@ from pathlib import Path
 import re
 import sys
 import time
+import wave
+
+
+def wav_pcm_digest(path):
+    path = Path(path)
+    try:
+        with wave.open(str(path), 'rb') as wf:
+            frames = wf.readframes(wf.getnframes())
+        return hashlib.sha1(frames).hexdigest()[:8]
+    except (wave.Error, EOFError):
+        return hashlib.sha1(path.read_bytes()).hexdigest()[:8]
+
+
+def migrate_annotations(root, old_records, new_records):
+    root = Path(root)
+    annotations_path = root / 'annotations.json'
+    if not annotations_path.exists():
+        return 0
+    labels = json.loads(annotations_path.read_text(encoding='utf-8'))
+    if not labels:
+        return 0
+    by_digest = {}
+    ambiguous = set()
+    for old in old_records:
+        old_id = old.get('id')
+        if old_id not in labels:
+            continue
+        digest = old.get('audio_sha1')
+        if not digest:
+            audio_path = root / old.get('audio', '')
+            if not audio_path.is_file():
+                continue
+            digest = wav_pcm_digest(audio_path)
+        if digest in by_digest and by_digest[digest] != labels[old_id]:
+            ambiguous.add(digest)
+        else:
+            by_digest[digest] = labels[old_id]
+    for digest in ambiguous:
+        by_digest.pop(digest, None)
+    migrated = 0
+    updated = dict(labels)
+    for new in new_records:
+        new_id = new.get('id')
+        if not new_id or new_id in updated:
+            continue
+        digest = new.get('audio_sha1')
+        if not digest:
+            audio_path = root / new.get('audio', '')
+            if audio_path.is_file():
+                digest = wav_pcm_digest(audio_path)
+        if digest and digest in by_digest:
+            updated[new_id] = by_digest[digest]
+            migrated += 1
+    if migrated:
+        temporary = root / 'annotations.json.tmp'
+        temporary.write_text(json.dumps(updated, ensure_ascii=False, indent=2), encoding='utf-8')
+        temporary.replace(annotations_path)
+    return migrated
 
 
 def timestamp(value, srt=False):
@@ -90,6 +148,10 @@ def main():
     (root / 'transcript.auto.srt').write_text('\n\n'.join(
         f'{i}\n{timestamp(s["start"], True)} --> {timestamp(s["end"], True)}\n{s["text"].strip()}'
         for i, s in enumerate(segments, 1)), encoding='utf-8')
+    manifest_path = root / 'manifest.jsonl'
+    old_records = []
+    if manifest_path.exists():
+        old_records = [json.loads(line) for line in manifest_path.read_text(encoding='utf-8').splitlines() if line.strip()]
     clips = root / 'clips'
     clips.mkdir(exist_ok=True)
     records = []
@@ -106,6 +168,7 @@ def main():
             clip_id = f'dj_story_{number:04}_{digest}'
             relative = 'clips/' + clip_id + '.wav'
             sf.write(str(root / relative), clip, rate, subtype='PCM_16')
+            audio_sha1 = wav_pcm_digest(root / relative)
             (clips / (clip_id + '.txt')).write_text(text, encoding='utf-8')
             flags = ['transcript_unreviewed', 'speaker_unverified', 'style_unlabelled']
             if not 3 <= end-start <= 10: flags.append('outside_reference_duration')
@@ -113,12 +176,13 @@ def main():
             if segment['no_speech_prob'] > .3: flags.append('possible_non_speech')
             if float(np.max(np.abs(clip))) >= .999: flags.append('possible_clipping')
             if re.search(r'音楽|拍手|字幕|ご視聴', text): flags.append('check_noise_or_hallucination')
-            records.append(dict(id=clip_id, audio=relative, text=text, language='ja', start=start, end=end,
+            records.append(dict(id=clip_id, audio=relative, audio_sha1=audio_sha1, text=text, language='ja', start=start, end=end,
                 duration=end-start, speaker='unverified', style='unlabelled', approved=False,
                 transcript_source='faster-whisper-medium', avg_logprob=segment['avg_logprob'], flags=flags,
                 source_url='https://www.youtube.com/watch?v=_YV61jW2BSQ', source_segment=index))
-    with (root / 'manifest.jsonl').open('w', encoding='utf-8') as f:
+    with manifest_path.open('w', encoding='utf-8') as f:
         for record in records: f.write(json.dumps(record, ensure_ascii=False) + '\n')
+    migrate_annotations(root, old_records, records)
     with (root / 'review.tsv').open('w', encoding='utf-8-sig') as f:
         f.write('id\tstart\tend\tduration\tspeaker\tstyle\tapproved\ttext\tflags\n')
         for r in records:
