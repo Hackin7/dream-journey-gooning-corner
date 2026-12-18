@@ -5,6 +5,7 @@ export function createSpeech({ setMouth, ready }) {
   let voices = [], utterance, speaking = false, started = 0, context, source, analyser, samples;
   let generation = 0, clip = null, amount = 0, lastNow = 0, pending = null;
   let localState = 'loading', serverBusy = false, requesting = false;
+  let playDone = null; // resolves the promise returned by play()
   const local = () => $('speechEngine').value === 'local';
   const status = text => { $('speechStatus').textContent = text; };
   function buttons() {
@@ -37,7 +38,9 @@ export function createSpeech({ setMouth, ready }) {
     if (source) { source.onended = null; source.stop(); source.disconnect(); source = null; }
     if (analyser) { analyser.disconnect(); analyser = null; }
     amount = 0; setMouth(0);
+    finishPlay();
   }
+  function finishPlay() { const done = playDone; playDone = null; done?.(); }
   function stop() {
     generation++; pending?.abort(); pending = null; requesting = false;
     speaking = false;
@@ -55,7 +58,7 @@ export function createSpeech({ setMouth, ready }) {
     samples = new Float32Array(analyser.fftSize);
     source = context.createBufferSource(); source.buffer = buffer;
     source.connect(analyser); analyser.connect(context.destination);
-    source.onended = () => { source.disconnect(); source = null; analyser.disconnect(); analyser = null; amount = 0; setMouth(0); status('Finished.'); };
+    source.onended = () => { source.disconnect(); source = null; analyser.disconnect(); analyser = null; amount = 0; setMouth(0); status('Finished.'); finishPlay(); };
     source.start(); status('Playing · audio-driven lip movement');
   }
   $('speakText').onclick = async () => {
@@ -118,6 +121,15 @@ export function createSpeech({ setMouth, ready }) {
   addEventListener('pagehide', () => { clearInterval(poll); stop(); });
   return {
     stop,
+    // Play WAV/MP3 bytes with audio-driven lip-sync; resolves when playback ends or is stopped.
+    async play(bytes) {
+      stop();
+      const token = generation;
+      const done = new Promise((resolve) => { playDone = resolve; });
+      try { await unlockAudio(); await playAudio(bytes, token); } catch { finishPlay(); }
+      if (!source) finishPlay();
+      return done;
+    },
     loaded() { refreshVoices(); status('Ready. Type Japanese text or choose a voice clip.'); },
     tick(now) {
       const dt = lastNow ? Math.min(0.1, Math.max(0, now - lastNow)) : 1 / 60;

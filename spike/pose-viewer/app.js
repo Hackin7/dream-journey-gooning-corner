@@ -4,23 +4,26 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { MMDLoader } from 'three/addons/loaders/MMDLoader.js';
 import { createSpeech } from './speech.js';
+import { startOverlay } from './overlay.js';
 
 const $ = (id) => document.getElementById(id);
 const V3 = THREE.Vector3, Q = THREE.Quaternion;
 const DEG = Math.PI / 180;
+// ?overlay=1: transparent desktop-pet mode hosted by overlay-app/ (Electron).
+const OVERLAY = new URLSearchParams(location.search).has('overlay');
 
 // ---------- scene ----------
 const view = $('view');
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: OVERLAY });
 renderer.setPixelRatio(devicePixelRatio);
 view.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x393939);
+scene.background = OVERLAY ? null : new THREE.Color(0x393939);
 scene.add(new THREE.AmbientLight(0xffffff, 1.6));
 const sun = new THREE.DirectionalLight(0xffffff, 2.2);
 sun.position.set(-10, 25, 20);
 scene.add(sun);
-scene.add(new THREE.GridHelper(60, 30, 0x555555, 0x444444));
+if (!OVERLAY) scene.add(new THREE.GridHelper(60, 30, 0x555555, 0x444444));
 const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 500);
 const orbit = new OrbitControls(camera, renderer.domElement);
 orbit.minDistance = 4;
@@ -824,13 +827,50 @@ function load(url) {
     buildOverlay(); renderColls(); renderTree(); renderMorphs(); refreshFields(); frontCam();
     $('status').textContent = `${bones.length} bones · ${Object.keys(mesh.morphTargetDictionary).length} morphs`;
     speech.loaded(); if (vtuber) { enterVtuberPose(); overlay.visible = false; }
+    if (OVERLAY) overlayModelReady();
   }, (e) => { if (e.total) $('status').textContent = `Loading… ${Math.round((e.loaded / e.total) * 100)}%`; },
   (err) => { $('status').textContent = 'Failed to load: ' + err; console.error(err); });
 }
 $('modelSel').onchange = (e) => load(e.target.value);
 
+// ---------- overlay mode ----------
+let overlayActive = false, overlayStarted = false, lastRender = 0;
+function frameWaistUp() {
+  const head = byName.get('頭'), waist = byName.get('上半身');
+  if (!head || !waist) return frameFace();
+  const headY = wp(head).y, waistY = wp(waist).y;
+  const target = new V3(wp(head).x, (headY + waistY) / 2 + 1.2, wp(head).z);
+  // vertical view at distance d is 2·d·tan(fov/2); leave room for the speech bubble above her head
+  const dist = (headY - waistY + 5) / (2 * Math.tan((camera.fov / 2) * DEG));
+  setCam(target.clone().addScaledVector(FWD, dist), target);
+}
+function overlayModelReady() {
+  orbit.enabled = false;
+  frameWaistUp();
+  if (overlayStarted) return;
+  overlayStarted = true;
+  startOverlay({
+    play: (bytes) => speech.play(bytes),
+    setFace: (name) => setVtuberFace(name),
+    setActive: (active) => { overlayActive = active; },
+    isOverHer(x, y) {
+      if (!mesh) return false;
+      const r = renderer.domElement.getBoundingClientRect();
+      ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ndc, camera);
+      return ray.intersectObject(mesh, false).length > 0;
+    },
+  });
+}
+if (OVERLAY) { document.body.classList.add('overlay'); switchTab(true); }
+
 renderer.setAnimationLoop((t) => {
   const now = t / 1000;
+  if (OVERLAY) { // 30 fps while she reacts or talks, 10 fps idle
+    const fps = overlayActive || speech.isActive() ? 30 : 10;
+    if (now - lastRender < 1 / fps - 0.002) return;
+    lastRender = now;
+  }
   const dt = lastFrame ? Math.min(0.1, Math.max(0, now - lastFrame)) : 1 / 60;
   lastFrame = now;
   if (mesh) { tickAnims(now); if (vtuber) { speech.tick(now); tickVtuberIdle(now, dt); } solveGrants(); updateOverlay(); }
