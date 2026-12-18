@@ -23,6 +23,8 @@ scene.add(sun);
 scene.add(new THREE.GridHelper(60, 30, 0x555555, 0x444444));
 const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 500);
 const orbit = new OrbitControls(camera, renderer.domElement);
+orbit.minDistance = 4;
+orbit.maxDistance = 80;
 function setCam(pos, target) { camera.position.copy(pos); orbit.target.copy(target); orbit.update(); }
 setCam(new V3(0, 12, 34), new V3(0, 10, 0));
 
@@ -588,20 +590,34 @@ addEventListener('keydown', (e) => {
 // ---------- loading ----------
 const loader = new MMDLoader();
 let vtuber = false, savedStudio = null;
-let vtuberBase = null, vtuberHair = [], speechMouth = 0;
-const _idleE = new THREE.Euler(), _idleQ = new Q();
+let vtuberBase = null, vtuberHair = [], lastFrame = 0;
+const _idleE = new THREE.Euler(), _idleQ = new Q(), _idleTargetQ = new Q(), _idleTargetP = new V3();
 const VTUBER_IDLE_BONES = ['グルーブ', '上半身', '上半身2', '上半身3', '首', '頭', '両目', '左肩', '右肩', '左腕', '右腕', '左耳', '右耳'];
 const speech = createSpeech({ ready: () => !!mesh, setMouth: value => {
-  speechMouth = value;
   if (!mesh || !vtuber) return;
   for (const vowel of ['あ', 'い', 'う', 'え', 'お']) setMorph(vowel, vowel === 'あ' ? value : 0);
 } });
-function frameFace() {
+function syncZoomUI() {
+  const dist = camera.position.distanceTo(orbit.target);
+  const el = $('vtuberZoom'), out = $('zoomValue');
+  if (el) el.value = String(THREE.MathUtils.clamp(dist, +el.min, +el.max).toFixed(1));
+  if (out) out.value = dist.toFixed(1);
+}
+function setVtuberZoom(dist) {
+  const dir = camera.position.clone().sub(orbit.target);
+  if (dir.lengthSq() < 1e-6) dir.copy(FWD);
+  camera.position.copy(orbit.target).add(dir.normalize().multiplyScalar(dist));
+  orbit.update();
+  syncZoomUI();
+}
+orbit.addEventListener('change', () => { if (vtuber) syncZoomUI(); });
+function frameFace(dist = 13) {
   if (!mesh) return;
   const head = byName.get('頭');
   const target = head ? wp(head) : new V3(0, 16, 0);
   target.y -= 0.6;
-  setCam(target.clone().addScaledVector(FWD, 10).add(new V3(0, 0.3, 0)), target);
+  setCam(target.clone().addScaledVector(FWD, dist).add(new V3(0, 0.3, 0)), target);
+  syncZoomUI();
 }
 function captureVtuberBase() {
   vtuberBase = new Map();
@@ -625,48 +641,52 @@ function enterVtuberPose() {
   mesh.morphTargetInfluences.fill(0); solveGrants(); mesh.updateMatrixWorld(true); frameFace();
   captureVtuberBase();
 }
-function addIdleRot(name, rx, ry, rz) {
+function blendIdleRot(name, rx, ry, rz, alpha) {
   const b = byName.get(name), base = b && vtuberBase?.get(b);
   if (!base) return;
-  b.quaternion.copy(base.q).multiply(_idleQ.setFromEuler(_idleE.set(rx * DEG, ry * DEG, rz * DEG, 'XYZ')));
+  _idleTargetQ.copy(base.q).multiply(_idleQ.setFromEuler(_idleE.set(rx * DEG, ry * DEG, rz * DEG, 'XYZ')));
+  b.quaternion.slerp(_idleTargetQ, alpha);
 }
-function tickVtuberIdle(now) {
+function tickVtuberIdle(now, dt) {
   if (!vtuberBase) return;
+  const alpha = 1 - Math.exp(-dt * 5.5);
   if (!$('idleSway')?.checked) {
-    for (const [b, base] of vtuberBase) { b.quaternion.copy(base.q); b.position.copy(base.p); }
+    for (const [b, base] of vtuberBase) { b.quaternion.slerp(base.q, alpha); b.position.lerp(base.p, alpha); }
     return;
   }
-  const boost = 1 + speechMouth * 0.35;
-  const breath = Math.sin(now * 1.45);
-  const sway = (0.65 * Math.sin(now * 0.72) + 0.35 * Math.sin(now * 1.19 + 1.3)) * boost;
-  const headYaw = (0.6 * Math.sin(now * 0.53 + 0.7) + 0.4 * Math.sin(now * 0.91 + 2.4)) * boost;
-  const headRoll = (0.65 * Math.sin(now * 0.64 + 1.8) + 0.35 * Math.sin(now * 1.07 + 0.2)) * boost;
-  const headPitch = 0.55 * Math.sin(now * 0.83 + 0.5) + 0.45 * Math.sin(now * 1.45 - 0.4);
-  const talkNod = speechMouth * 1.6 * Math.sin(now * 4.5);
+  const breath = Math.sin(now * 1.15);
+  const sway = 0.65 * Math.sin(now * 0.52) + 0.35 * Math.sin(now * 0.83 + 1.3);
+  const headYaw = 0.6 * Math.sin(now * 0.38 + 0.7) + 0.4 * Math.sin(now * 0.67 + 2.4);
+  const headRoll = 0.65 * Math.sin(now * 0.45 + 1.8) + 0.35 * Math.sin(now * 0.74 + 0.2);
+  const headPitch = 0.55 * Math.sin(now * 0.58 + 0.5) + 0.45 * Math.sin(now * 1.15 - 0.4);
 
   const groove = byName.get('グルーブ'), gBase = groove && vtuberBase.get(groove);
-  if (gBase) groove.position.set(gBase.p.x + sway * 0.12, gBase.p.y + breath * 0.045, gBase.p.z);
+  if (gBase) {
+    _idleTargetP.set(gBase.p.x + sway * 0.1, gBase.p.y + breath * 0.04, gBase.p.z);
+    groove.position.lerp(_idleTargetP, alpha);
+  }
 
-  addIdleRot('上半身', breath * 0.45, sway * 0.8, sway * 1.1);
-  addIdleRot('上半身2', breath * 0.85, sway * 0.4, sway * 0.85);
-  addIdleRot('上半身3', breath * 0.65, 0, sway * 0.45);
-  addIdleRot('左肩', 0, 0, breath * 0.75);
-  addIdleRot('右肩', 0, 0, -breath * 0.75);
-  addIdleRot('左腕', 0, 0, -breath * 0.55);
-  addIdleRot('右腕', 0, 0, breath * 0.55);
-  addIdleRot('首', headPitch * 0.8, headYaw * 1.4, headRoll * 1.1);
-  addIdleRot('頭', headPitch * 1.5 + talkNod, headYaw * 2.4, headRoll * 2.2);
-  addIdleRot('両目', -headPitch * 0.4, -headYaw * 0.7 + 0.9 * Math.sin(now * 0.37 + 2.1), 0);
+  blendIdleRot('上半身', breath * 0.4, sway * 0.7, sway * 0.95, alpha);
+  blendIdleRot('上半身2', breath * 0.75, sway * 0.35, sway * 0.75, alpha);
+  blendIdleRot('上半身3', breath * 0.55, 0, sway * 0.4, alpha);
+  blendIdleRot('左肩', 0, 0, breath * 0.65, alpha);
+  blendIdleRot('右肩', 0, 0, -breath * 0.65, alpha);
+  blendIdleRot('左腕', 0, 0, -breath * 0.45, alpha);
+  blendIdleRot('右腕', 0, 0, breath * 0.45, alpha);
+  blendIdleRot('首', headPitch * 0.7, headYaw * 1.2, headRoll * 0.95, alpha);
+  blendIdleRot('頭', headPitch * 1.25, headYaw * 2.1, headRoll * 1.9, alpha);
+  blendIdleRot('両目', -headPitch * 0.35, -headYaw * 0.65 + 0.75 * Math.sin(now * 0.31 + 2.1), 0, alpha);
 
-  const earPulse = (phase, period) => { const u = (now + phase) % period; return u < 0.35 ? Math.sin((u / 0.35) * Math.PI) : 0; };
-  addIdleRot('左耳', 0, 0, 0.8 * Math.sin(now * 0.9 + 0.4) + 3.0 * earPulse(1.2, 6.4));
-  addIdleRot('右耳', 0, 0, -(0.8 * Math.sin(now * 0.95 + 1.9) + 3.0 * earPulse(4.1, 7.9)));
+  const earPulse = (phase, period) => { const u = (now + phase) % period; return u < 0.6 ? 0.5 - 0.5 * Math.cos((u / 0.6) * Math.PI * 2) : 0; };
+  blendIdleRot('左耳', 0, 0, 0.7 * Math.sin(now * 0.7 + 0.4) + 2.4 * earPulse(1.2, 6.8), alpha);
+  blendIdleRot('右耳', 0, 0, -(0.7 * Math.sin(now * 0.75 + 1.9) + 2.4 * earPulse(4.1, 8.3)), alpha);
 
   for (const h of vtuberHair) {
-    const lag = h.depth * 0.28, amp = 0.75 + h.depth * 0.45;
-    const rz = (-Math.sin((now - lag) * 0.72 + h.phase * 0.15) - 0.35 * Math.sin((now - lag) * 1.65 + h.phase)) * amp;
-    const rx = Math.sin((now - lag) * 1.1 + h.phase * 0.7) * amp * 0.35;
-    h.bone.quaternion.copy(h.base.q).multiply(_idleQ.setFromEuler(_idleE.set(rx * DEG, 0, rz * DEG, 'XYZ')));
+    const lag = h.depth * 0.32, amp = 0.65 + h.depth * 0.4;
+    const rz = (-Math.sin((now - lag) * 0.52 + h.phase * 0.15) - 0.3 * Math.sin((now - lag) * 1.15 + h.phase)) * amp;
+    const rx = Math.sin((now - lag) * 0.8 + h.phase * 0.7) * amp * 0.3;
+    _idleTargetQ.copy(h.base.q).multiply(_idleQ.setFromEuler(_idleE.set(rx * DEG, 0, rz * DEG, 'XYZ')));
+    h.bone.quaternion.slerp(_idleTargetQ, alpha);
   }
 }
 function switchTab(next) {
@@ -678,21 +698,22 @@ function switchTab(next) {
     if (mesh) enterVtuberPose();
   } else {
     props.visible = true;
-    if (savedStudio && mesh) { restore(savedStudio.pose); props.add(...savedStudio.props); setCam(savedStudio.camera, savedStudio.target); overlay.visible = savedStudio.bones; }
+    if (savedStudio && mesh) { restore(savedStudio.pose); if (savedStudio.props.length) props.add(...savedStudio.props); setCam(savedStudio.camera, savedStudio.target); overlay.visible = savedStudio.bones; }
     else {
       if (mesh) { resetBones(); mesh.morphTargetInfluences.fill(0); refreshFields(); renderTree(); renderMorphs(); frontCam(); }
       overlay.visible = true;
     }
     savedStudio = null;
   }
-  vtuber = next; orbit.enabled = !next;
+  vtuber = next; orbit.enabled = true; orbit.enableRotate = !next; orbit.enableZoom = true; orbit.enablePan = true;
   document.body.classList.toggle('vtuber', next);
   for (const [id, active] of [['poseTab', !next], ['vtuberTab', next]]) { $(id).classList.toggle('on', active); $(id).setAttribute('aria-selected', String(active)); }
   resize();
 }
 $('poseTab').onclick = () => switchTab(false);
 $('vtuberTab').onclick = () => switchTab(true);
-$('reframe').onclick = frameFace;
+$('reframe').onclick = () => frameFace();
+$('vtuberZoom').oninput = () => { if (vtuber) setVtuberZoom(+$('vtuberZoom').value); };
 function load(url) {
   speech.stop(); savedStudio = null; vtuberBase = null; vtuberHair = [];
   $('status').textContent = 'Loading…';
@@ -730,7 +751,10 @@ function load(url) {
 $('modelSel').onchange = (e) => load(e.target.value);
 
 renderer.setAnimationLoop((t) => {
-  if (mesh) { tickAnims(t / 1000); if (vtuber) { speech.tick(t / 1000); tickVtuberIdle(t / 1000); } solveGrants(); updateOverlay(); }
+  const now = t / 1000;
+  const dt = lastFrame ? Math.min(0.1, Math.max(0, now - lastFrame)) : 1 / 60;
+  lastFrame = now;
+  if (mesh) { tickAnims(now); if (vtuber) { speech.tick(now); tickVtuberIdle(now, dt); } solveGrants(); updateOverlay(); }
   orbit.update(); renderer.render(scene, camera);
 });
 load($('modelSel').value);

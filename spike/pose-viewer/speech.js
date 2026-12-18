@@ -3,7 +3,7 @@ export function createSpeech({ setMouth, ready }) {
   const $ = id => document.getElementById(id);
   const synth = window.speechSynthesis;
   let voices = [], utterance, speaking = false, started = 0, context, source, analyser, samples;
-  let generation = 0, clip = null, amount = 0;
+  let generation = 0, clip = null, amount = 0, lastNow = 0;
   const status = text => { $('speechStatus').textContent = text; };
   function refreshVoices() {
     const previous = $('voiceSel').value;
@@ -59,6 +59,8 @@ export function createSpeech({ setMouth, ready }) {
     stop,
     loaded() { refreshVoices(); $('playClip').disabled = !clip; status('Ready. Type Japanese text or choose a voice clip.'); },
     tick(now) {
+      const dt = lastNow ? Math.min(0.1, Math.max(0, now - lastNow)) : 1 / 60;
+      lastNow = now;
       let target = 0;
       if (analyser) {
         analyser.getFloatTimeDomainData(samples);
@@ -66,9 +68,12 @@ export function createSpeech({ setMouth, ready }) {
         target = Math.min(1, Math.max(0, (rms - 0.012) * 9));
       } else if (speaking) {
         const phase = (now * 1000 - started) / 1000 * +$('speechRate').value;
-        target = Math.max(0, Math.sin(phase * 21)) * (0.35 + 0.4 * Math.abs(Math.sin(phase * 7)));
+        const syllable = 0.5 - 0.5 * Math.cos(phase * 14);
+        const cadence = 0.45 + 0.55 * (0.5 - 0.5 * Math.cos(phase * 4.3));
+        target = syllable * cadence * 0.85;
       }
-      amount += (target - amount) * 0.45;
+      const rate = target > amount ? 14 : 9;
+      amount += (target - amount) * (1 - Math.exp(-dt * rate));
       if (speaking || analyser || amount > 0.001) setMouth(amount);
     }
   };
