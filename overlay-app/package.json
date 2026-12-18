@@ -1,0 +1,9 @@
+{
+  "name": "dream-journey-overlay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop overlay window for Dream Journey (hosts spike/pose-viewer/?overlay=1)",
+  "main": "main.js",
+  "scripts": { "start": "electron ." },
+  "devDependencies": { "electron": "45.8.2" }
+}

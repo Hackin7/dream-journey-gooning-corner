@@ -1,0 +1,25 @@
+{
+  "source": "https://sekai.best/l2d",
+  "method": "Viewer Download button, unit outfits",
+  "downloaded_on": "2026-12-18",
+  "models": [
+    {
+      "character": "emu",
+      "model": "emu/v2_14emu_unit2_t09.model3.json",
+      "motions_and_expressions": 368,
+      "missing_references": [],
+      "source_skipped_motion_expression_files": 47,
+      "archive_bytes": 9067634,
+      "archive_sha256": "78a73762f898916ee57f50cfefc2b46fba34210989118e02dd8b5a2629db76e9"
+    },
+    {
+      "character": "kanade",
+      "model": "kanade/17kanade_unit2_t06.model3.json",
+      "motions_and_expressions": 360,
+      "missing_references": [],
+      "source_skipped_motion_expression_files": 5,
+      "archive_bytes": 9195407,
+      "archive_sha256": "c8e19f092e39e13cb626b954a21bab2174bd861f0f9151f53381a7f3471d598c"
+    }
+  ]
+}

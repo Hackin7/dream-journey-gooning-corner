@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live2D overlay</title>
+  <link rel="stylesheet" href="overlay.css">
+  <style>
+    body { margin: 0; overflow: hidden; font: 13px system-ui, sans-serif; }
+    #view { position: fixed; inset: 0; }
+    #view canvas { display: block; }
+    #modelStatus { position: fixed; top: 28%; left: 48px; right: 48px; padding: 10px;
+      border-radius: 10px; background: #fff8ffed; color: #513760; text-align: center; }
+    #modelStatus[hidden] { display: none; }
+    #modelStatus button { display: block; margin: 8px auto 0; cursor: pointer; }
+  </style>
+  <script defer src="vendor/live2d/pixi-6.5.10.min.js"></script>
+  <script defer src="vendor/live2d/live2dcubismcore-20250717.min.js"></script>
+  <script defer src="vendor/live2d/pixi-live2d-display-0.4.0.min.js"></script>
+</head>
+<body class="overlay">
+  <div id="view"></div>
+  <div id="bubble" hidden></div>
+  <nav id="charNav" aria-label="Choose character" hidden>
+    <button id="prevChar" aria-label="Previous character">&#9664;</button>
+    <button id="nextChar" aria-label="Next character">&#9654;</button>
+  </nav>
+  <div id="modelStatus" role="status" data-overlay-interactive>Loading character…</div>
+  <script type="module" src="live2d.js"></script>
+</body>
+</html>

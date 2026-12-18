@@ -2,3 +2,8 @@
 .env
 .env.*
 !.env.example
+/.voice-work/
+/.superpowers/
+__pycache__/
+*.py[cod]
+overlay-app/node_modules/

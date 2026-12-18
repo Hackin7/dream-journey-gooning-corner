@@ -1,0 +1,13 @@
+html:has(body.overlay), body.overlay { background: transparent; }
+#bubble { position: fixed; z-index: 2; top: 8px; left: 10px; right: 10px; padding: 8px 12px; border-radius: 14px;
+  background: rgba(255, 250, 255, 0.95); color: #3a2a48; border: 2px solid #c9a7e6; font: 13px/1.45 system-ui, "Segoe UI", sans-serif;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); cursor: pointer; overflow-wrap: anywhere; }
+#bubble[hidden] { display: none; }
+#bubble .open:hover { text-decoration: underline; }
+#charNav { display: none; }
+body.overlay #charNav:not([hidden]) { display: block; }
+#charNav button { position: fixed; z-index: 3; top: 55%; width: 34px; height: 46px; border-radius: 17px; border: 2px solid #c9a7e6;
+  background: rgba(255, 250, 255, 0.9); color: #6b4a8a; font-size: 16px; cursor: pointer; opacity: 0; transition: opacity 0.15s; }
+#prevChar { left: 6px; } #nextChar { right: 6px; }
+body.hovering #charNav button, #charNav button:focus-visible { opacity: 1; }
+#charNav button:hover { background: #f1e4fb; }

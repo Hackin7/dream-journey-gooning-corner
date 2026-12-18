@@ -1,0 +1,140 @@
+// Transparent, always-on-top, click-through desktop window hosting the Dream Journey overlay page.
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen } = require('electron');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { spawn } = require('child_process');
+const { agentLink } = require('./paseo-link.js');
+const characters = require('../spike/pose-viewer/characters.json');
+
+const OVERLAY_URL = process.env.OVERLAY_URL || 'http://127.0.0.1:9870/?overlay=1';
+const WIDTH = 360, HEIGHT = 480, MARGIN = 12;
+const captureArg = process.argv.indexOf('--capture'); // dev aid: --capture <file.png> saves a screenshot after 20 s
+const capturePath = captureArg > 0 ? process.argv[captureArg + 1] : null;
+
+let win = null, tray = null, dragTimer = null, muted = false;
+const PASEO_HOME = process.env.PASEO_HOME || path.join(os.homedir(), '.paseo');
+const PASEO_EXE = process.env.PASEO_EXE || path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Paseo', 'Paseo.exe');
+const positionFile = () => path.join(app.getPath('userData'), 'position.json');
+const characterFile = () => path.join(app.getPath('userData'), 'character.json');
+const CHARACTER_ID = /^[a-z0-9-]{1,60}$/;
+
+// Start on the character picked last time (the page validates it against characters.json).
+function startUrl() {
+  try {
+    const { id } = JSON.parse(fs.readFileSync(characterFile(), 'utf8'));
+    if (CHARACTER_ID.test(id)) {
+      const url = new URL(OVERLAY_URL);
+      if (characters.find((character) => character.id === id)?.renderer === 'live2d') {
+        url.pathname = new URL('./live2d.html', url).pathname;
+      }
+      url.searchParams.set('character', id);
+      return url.toString();
+    }
+  } catch { /* nothing saved yet */ }
+  return OVERLAY_URL;
+}
+
+function initialPosition() {
+  try {
+    const { x, y } = JSON.parse(fs.readFileSync(positionFile(), 'utf8'));
+    const fits = screen.getAllDisplays().some(({ workArea: a }) =>
+      x >= a.x && y >= a.y && x + WIDTH <= a.x + a.width && y + HEIGHT <= a.y + a.height);
+    if (Number.isFinite(x) && Number.isFinite(y) && fits) return { x, y };
+  } catch { /* no saved position yet */ }
+  const a = screen.getPrimaryDisplay().workArea;
+  return { x: a.x + a.width - WIDTH - MARGIN, y: a.y + a.height - HEIGHT };
+}
+
+function savePosition() {
+  const [x, y] = win.getPosition();
+  fs.writeFileSync(positionFile(), JSON.stringify({ x, y }));
+}
+
+function trayIcon() {
+  const size = 16, bgra = Buffer.alloc(size * size * 4);
+  for (let py = 0; py < size; py++) for (let px = 0; px < size; px++) {
+    const inside = (px - 7.5) ** 2 + (py - 7.5) ** 2 <= 49, i = (py * size + px) * 4;
+    if (inside) bgra.set([0xe6, 0x7a, 0xb4, 0xff], i); // lilac dot
+  }
+  return nativeImage.createFromBitmap(bgra, { width: size, height: size });
+}
+
+function buildTrayMenu() {
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Mute voice', type: 'checkbox', checked: muted, click: (item) => { muted = item.checked; win.webContents.send('overlay:mute', muted); } },
+    { label: win.isVisible() ? 'Hide' : 'Show', click: () => { win.isVisible() ? win.hide() : win.showInactive(); buildTrayMenu(); } },
+    { type: 'separator' },
+    { label: 'Quit', click: () => app.quit() },
+  ]));
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    ...initialPosition(), width: WIDTH, height: HEIGHT,
+    transparent: true, frame: false, resizable: false, skipTaskbar: true, focusable: false,
+    hasShadow: false, alwaysOnTop: true, show: false, backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true,
+      autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false,
+    },
+  });
+  win.setAlwaysOnTop(true, 'floating');
+  win.setIgnoreMouseEvents(true, { forward: true });
+
+  const origin = new URL(OVERLAY_URL).origin;
+  win.webContents.on('will-navigate', (event, url) => { if (new URL(url).origin !== origin) event.preventDefault(); });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('did-fail-load', (_e, _code, _desc, _url, isMainFrame) => {
+    if (isMainFrame) setTimeout(() => win.loadURL(startUrl()), 3000); // voice server not up yet
+  });
+  win.once('ready-to-show', () => win.showInactive());
+  win.loadURL(startUrl());
+
+  if (capturePath) setTimeout(async () => {
+    fs.writeFileSync(capturePath, (await win.webContents.capturePage()).toPNG());
+    console.log('captured', capturePath);
+  }, 20000);
+}
+
+// Opens (or focuses) the agent in the running Paseo app via its internal deep link.
+ipcMain.on('overlay:open-agent', (_e, agentId) => {
+  let serverId = '';
+  try { serverId = fs.readFileSync(path.join(PASEO_HOME, 'server-id'), 'utf8').trim(); } catch { return; }
+  const link = agentLink(serverId, String(agentId));
+  if (!link || !fs.existsSync(PASEO_EXE)) return;
+  spawn(PASEO_EXE, [link], { detached: true, stdio: 'ignore' }).unref();
+});
+ipcMain.on('overlay:character', (_e, id) => {
+  if (CHARACTER_ID.test(id)) fs.writeFileSync(characterFile(), JSON.stringify({ id }));
+});
+ipcMain.handle('overlay:get-mute', () => muted);
+ipcMain.on('overlay:interactive', (_e, on) => {
+  win.setIgnoreMouseEvents(!on, { forward: true });
+});
+ipcMain.on('overlay:drag-start', () => {
+  const cursor = screen.getCursorScreenPoint(), [wx, wy] = win.getPosition();
+  const offset = { x: cursor.x - wx, y: cursor.y - wy };
+  clearInterval(dragTimer);
+  dragTimer = setInterval(() => {
+    const p = screen.getCursorScreenPoint();
+    win.setPosition(p.x - offset.x, p.y - offset.y);
+  }, 16);
+});
+ipcMain.on('overlay:drag-end', () => {
+  clearInterval(dragTimer);
+  dragTimer = null;
+  savePosition();
+});
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.whenReady().then(() => {
+    createWindow();
+    tray = new Tray(trayIcon());
+    tray.setToolTip('Dream Journey');
+    buildTrayMenu();
+  });
+  app.on('window-all-closed', () => app.quit());
+}

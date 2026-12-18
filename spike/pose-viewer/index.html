@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<link rel="stylesheet" href="overlay.css">
 <title>Dream Journey — pose mode (spike)</title>
 <style>
   * { box-sizing: border-box; }
@@ -49,13 +50,14 @@
 } }
 </script>
 </head>
-<body>
+<body class="vtuber">
 <header>
-  <button id="poseTab" class="on" role="tab" aria-selected="true">Pose studio</button>
-  <button id="vtuberTab" role="tab" aria-selected="false">VTuber</button>
+  <button id="poseTab" role="tab" aria-selected="false">Pose studio</button>
+  <button id="vtuberTab" class="on" role="tab" aria-selected="true">VTuber</button>
   <select id="modelSel">
     <option value="models/Dream journey/Dream journey.pmx">Dream Journey (original)</option>
     <option value="models/Dream journey casual/Dream journey casual.pmx">Dream Journey (casual)</option>
+    <option value="models/Dream journey christmas/Dream Journey Tpose.pmx">Dream Journey (Christmas)</option>
   </select>
   <div class="sep"></div>
   <button id="mRotate" class="on" title="R">Rotate</button>
@@ -131,20 +133,52 @@
  #speechPanel label { display:block; margin:18px 0 8px; }
  #speechPanel textarea, #speechPanel select { width:100%; padding:10px; background:#38313f; color:#fff; border:1px solid #685776; border-radius:6px; font:inherit; }
  #speechPanel button { padding:9px 14px; margin:10px 4px 0 0; }
+ #speechPanel .vgrid { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:6px; }
+ #speechPanel .vgrid button { margin:0; padding:6px 8px; font-size:13px; text-align:left; }
  #speechStatus { line-height:1.6; color:#dac6ed; }
  @media(max-width:750px) { body.vtuber { grid-template-columns:1fr; grid-template-rows:42px minmax(280px,1fr) 300px; } body.vtuber header {grid-column:1;} #speechPanel {padding:12px;} }
 </style>
+<style>
+ /* ?overlay=1 desktop-pet mode: only her and the speech bubble, on a transparent window */
+ html:has(body.overlay) { background: transparent; }
+ body.overlay { display: block; background: transparent; }
+ body.overlay > :not(#view):not(#bubble):not(#charNav) { display: none !important; }
+ body.overlay #view { position: fixed; inset: 0; }
+ body.overlay #status, body.overlay #help { display: none; }
+</style>
+<div id="bubble" hidden></div>
+<div id="charNav" hidden><button id="prevChar" aria-label="Previous character">◀</button><button id="nextChar" aria-label="Next character">▶</button></div>
 <aside id="speechPanel" aria-label="VTuber speech">
   <h2>Dream Journey</h2><p>A little time together.</p>
-  <button id="reframe">Face camera</button>
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <button id="reframe">Face camera</button>
+    <label style="display:inline-flex;align-items:center;gap:6px;margin:10px 0 0"><input id="idleSway" type="checkbox" checked> Idle sway</label>
+    <label style="display:inline-flex;align-items:center;gap:6px;margin:10px 0 0"><input id="avoidClipping" type="checkbox" checked> Avoid clipping</label>
+  </div>
+  <label for="vtuberZoom">Zoom out <output id="zoomValue">13</output></label>
+  <input id="vtuberZoom" type="range" min="4" max="80" step="0.5" value="13">
+  <label>Poses</label>
+  <div id="vtuberPoses" class="vgrid"></div>
+  <label>Expressions</label>
+  <div id="vtuberFaces" class="vgrid"></div>
   <label for="speechText">What should she say?</label>
-  <textarea id="speechText" rows="5" maxlength="2000" lang="ja">こんにちは。今日は何をお話ししましょうか。</textarea>
+  <textarea id="speechText" rows="5" maxlength="400" lang="ja">こんにちは。今日は何をお話ししましょうか。</textarea>
+  <div id="localVoiceControls">
+    <label for="speechEngine">Speech source</label>
+    <select id="speechEngine"><option value="local">Local Dream Journey reference voice</option><option value="browser">Device Japanese voice</option></select>
+    <p id="localVoiceStatus" role="status">Checking local voice server…</p>
+    <label for="voiceModel">Voice model</label>
+    <select id="voiceModel"><option value="original">Original GPT-SoVITS</option></select>
+    <label for="voiceEmotion">Voice emotion</label>
+    <select id="voiceEmotion"><option value="original">Original reference</option></select>
+    <p><a href="voice-review.html" target="_blank" style="color:#dac6ed">Review clips and set emotions</a><br><small>Emotions appear after you approve a labelled 3–10 second clip. Delivery follows the reference and may vary.</small></p>
+  </div>
   <label for="voiceSel">Japanese voice</label><select id="voiceSel"></select>
   <label for="speechRate">Speed <output id="rateValue">1</output></label>
   <input id="speechRate" type="range" min="0.5" max="1.5" step="0.05" value="1">
   <div><button id="speakText" disabled>Speak</button><button id="stopSpeech">Stop</button></div>
   <p id="speechStatus" role="status" aria-live="polite">Loading model…</p>
-  <p>Browser speech uses approximate mouth timing. Available voices depend on your device.</p>
+  <p>Local speech uses your reference clip and audio-driven lip movement. Device voices use approximate mouth timing. Up to 400 characters per request.</p>
   <hr><label for="speechAudio">Or play a voice clip (WAV / MP3)</label>
   <input id="speechAudio" type="file" accept="audio/*">
   <button id="playClip" disabled>Play clip</button>

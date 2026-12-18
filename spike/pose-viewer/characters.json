@@ -1,0 +1,17 @@
+[
+  { "id": "dream-journey", "name": "Dream Journey", "renderer": "mmd", "model": "models/Dream journey/Dream journey.pmx" },
+  { "id": "dream-journey-casual", "name": "Dream Journey (casual)", "renderer": "mmd", "model": "models/Dream journey casual/Dream journey casual.pmx" },
+  { "id": "dream-journey-christmas", "name": "Dream Journey (Christmas)", "renderer": "mmd", "model": "models/Dream journey christmas/Dream Journey Tpose.pmx" },
+  {
+    "id": "emu", "name": "Emu", "renderer": "live2d",
+    "model": "models/live2d/emu/v2_14emu_unit2_t09.model3.json",
+    "idleMotion": "w-normal01-pose",
+    "faces": { "Neutral": "face_ncnormal_01", "Smile": "face_ncsmile_01", "Flustered": "face_ncworry_01", "Sad": "face_sad_01" }
+  },
+  {
+    "id": "kanade", "name": "Kanade", "renderer": "live2d",
+    "model": "models/live2d/kanade/17kanade_unit2_t06.model3.json",
+    "idleMotion": "w-normal01-pose",
+    "faces": { "Neutral": "face_normal_01", "Smile": "face_smile_01", "Flustered": "face_surprise_01", "Sad": "face_sad_01" }
+  }
+]

@@ -4,25 +4,30 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { MMDLoader } from 'three/addons/loaders/MMDLoader.js';
 import { createSpeech } from './speech.js';
+import { startOverlay, loadCharacters } from './overlay.js';
 
 const $ = (id) => document.getElementById(id);
 const V3 = THREE.Vector3, Q = THREE.Quaternion;
 const DEG = Math.PI / 180;
+// ?overlay=1: transparent desktop-pet mode hosted by overlay-app/ (Electron).
+const OVERLAY = new URLSearchParams(location.search).has('overlay');
 
 // ---------- scene ----------
 const view = $('view');
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: OVERLAY });
 renderer.setPixelRatio(devicePixelRatio);
 view.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x393939);
+scene.background = OVERLAY ? null : new THREE.Color(0x393939);
 scene.add(new THREE.AmbientLight(0xffffff, 1.6));
 const sun = new THREE.DirectionalLight(0xffffff, 2.2);
 sun.position.set(-10, 25, 20);
 scene.add(sun);
-scene.add(new THREE.GridHelper(60, 30, 0x555555, 0x444444));
+if (!OVERLAY) scene.add(new THREE.GridHelper(60, 30, 0x555555, 0x444444));
 const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 500);
 const orbit = new OrbitControls(camera, renderer.domElement);
+orbit.minDistance = 4;
+orbit.maxDistance = 80;
 function setCam(pos, target) { camera.position.copy(pos); orbit.target.copy(target); orbit.update(); }
 setCam(new V3(0, 12, 34), new V3(0, 10, 0));
 
@@ -469,6 +474,194 @@ function resetBones() {
   pins.clear(); props.clear(); mesh.updateMatrixWorld(true);
 }
 const BACK = () => FWD.clone().negate(), DOWN = () => UP.clone().negate();
+
+// ---------- body collision clearance & clothing/hair push-aside ----------
+let bodyColliders = [], softBones = [];
+const BODY_COLLIDER_RE = /^(下半身|上半身|上半身2|上半身3|首|頭|胸|Sp_Ch_Bust|腰|左足|右足|Sp_Hi_MSkirt|Sp_Wa_Belt)/i;
+const SOFT_BONE_RE = /^Sp_(He_Hair|He_Acc|Ch_Collrar|Ch_Ribbon|Ne_Frill|Wa_Belt|Hi_MSkirt)/i;
+const _colA = new V3(), _colB = new V3(), _colP = new V3(), _colD = new V3(), _colN = new V3(), _colQ = new Q(), _colW = new Q();
+
+function closestOnSeg(p, a, b, out) {
+  _colD.subVectors(b, a);
+  const lenSq = _colD.lengthSq();
+  const t = lenSq > 1e-8 ? THREE.MathUtils.clamp(_colP.subVectors(p, a).dot(_colD) / lenSq, 0, 1) : 0;
+  return out.copy(a).addScaledVector(_colD, t);
+}
+
+function buildCollisionRig() {
+  bodyColliders = [];
+  softBones = [];
+  if (!mesh) return;
+  mesh.updateMatrixWorld(true);
+  const rbs = mesh.geometry.userData.MMD?.rigidBodies || [];
+  for (const rb of rbs) {
+    if (rb.boneIndex < 0) continue;
+    const bone = bones[rb.boneIndex];
+    if (!bone || !BODY_COLLIDER_RE.test(bone.name)) continue;
+    const isCloth = /^Sp_(Hi_MSkirt|Wa_Belt)/i.test(bone.name);
+    if (rb.type !== 0 && !isCloth) continue;
+    const r = (rb.shapeType === 1 ? Math.min(rb.width, rb.depth) : rb.width) * (isCloth ? 0.75 : 1);
+    const halfH = rb.shapeType === 0 ? 0 : rb.shapeType === 2 ? rb.height * 0.5 : Math.max(0, rb.height - r);
+    if (r <= 0.05) continue;
+    const center = new V3(...rb.position);
+    const axis = new V3(0, 1, 0).applyEuler(new THREE.Euler(rb.rotation[0], rb.rotation[1], rb.rotation[2], 'ZXY')).multiplyScalar(halfH);
+    const a = center.clone().sub(axis);
+    const b = center.clone().add(axis);
+    bodyColliders.push({ bone, a, b, radius: r });
+  }
+  if (!bodyColliders.length) {
+    const addCap = (n1, n2, radius) => {
+      const b1 = byName.get(n1), b2 = byName.get(n2);
+      if (!b1 || !b2) return;
+      bodyColliders.push({ bone: b1, a: new V3(), b: b1.worldToLocal(wp(b2)), radius });
+    };
+    addCap('下半身', '上半身', 1.35);
+    addCap('上半身', '上半身2', 1.45);
+    addCap('上半身2', '首', 1.35);
+    const head = byName.get('頭');
+    if (head) bodyColliders.push({ bone: head, a: new V3(0, 0.9, 0), b: new V3(0, 0.9, 0), radius: 1.25 });
+  }
+  for (const b of bones) {
+    if (!SOFT_BONE_RE.test(b.name) || grantTargets.has(b)) continue;
+    const child = b.children.find((c) => c.isBone);
+    const localTail = child ? child.position.clone() : new V3(0, -1.2, 0);
+    if (localTail.lengthSq() < 0.04) localTail.set(0, -1.2, 0);
+    softBones.push({ bone: b, tailBone: child || null, localTail, radius: 0.48 });
+  }
+}
+
+function getArmSegments() {
+  const segs = [];
+  for (const s of ['左', '右']) {
+    const elbow = byName.get(s + 'ひじ'), wrist = byName.get(s + '手首');
+    if (!elbow || !wrist) continue;
+    const pe = wp(elbow), pw = wp(wrist);
+    const tip = byName.get(s + '中指３') || byName.get(s + '中指１');
+    const pt = tip ? wp(tip) : pw.clone().add(pw.clone().sub(pe).normalize().multiplyScalar(1.1));
+    segs.push({ a: pe, b: pw, r: 0.52 }, { a: pw, b: pt, r: 0.78 });
+  }
+  return segs;
+}
+
+function clearHandsFromBody(pad = 0.42) {
+  if (!mesh || !bodyColliders.length) return;
+  for (let iter = 0; iter < 4; iter++) {
+    mesh.updateMatrixWorld(true);
+    const worldCols = bodyColliders.map((c) => ({
+      a: c.a.clone().applyMatrix4(c.bone.matrixWorld),
+      b: c.b.clone().applyMatrix4(c.bone.matrixWorld),
+      r: c.radius,
+    }));
+    const arms = {};
+    for (const s of ['左', '右']) {
+      const upper = byName.get(s + '腕'), elbow = byName.get(s + 'ひじ'), wrist = byName.get(s + '手首');
+      if (!upper || !elbow || !wrist) continue;
+      const out = LEFT.clone().multiplyScalar(s === '左' ? 1 : -1);
+      const pu = wp(upper), pe = wp(elbow);
+      const upperPush = new V3();
+      for (const ptSample of [pu.clone().lerp(pe, 0.55), pe]) {
+        for (const c of worldCols) {
+          closestOnSeg(ptSample, c.a, c.b, _colA);
+          const dist = ptSample.distanceTo(_colA), need = c.r + pad * 0.8;
+          if (dist < need) {
+            _colN.subVectors(ptSample, _colA);
+            if (_colN.lengthSq() < 1e-6) _colN.copy(out); else _colN.normalize();
+            if (_colN.dot(FWD) < -0.15) _colN.addScaledVector(FWD, 0.45).addScaledVector(out, 0.55).normalize();
+            const pen = need - dist;
+            if (pen > upperPush.length()) upperPush.copy(_colN).multiplyScalar(pen);
+          }
+        }
+      }
+      if (upperPush.lengthSq() > 1e-5) {
+        aim(s + '腕', s + 'ひじ', pe.clone().add(upperPush).sub(pu).normalize());
+        mesh.updateMatrixWorld(true);
+      }
+      const pe2 = wp(elbow), pw = wp(wrist);
+      const tip = byName.get(s + '中指３') || byName.get(s + '中指１');
+      const pt = tip ? wp(tip) : pw.clone().add(pw.clone().sub(pe2).normalize().multiplyScalar(1.1));
+      const samples = [pe2.clone().lerp(pw, 0.45), pe2.clone().lerp(pw, 0.8), pw, pw.clone().lerp(pt, 0.55)];
+      arms[s] = { elbow: pe2, wrist: pw, palm: samples[3] };
+      const wristPush = new V3();
+      for (const ptSample of samples) {
+        for (const c of worldCols) {
+          closestOnSeg(ptSample, c.a, c.b, _colA);
+          const dist = ptSample.distanceTo(_colA), need = c.r + pad;
+          if (dist < need) {
+            _colN.subVectors(ptSample, _colA);
+            if (_colN.lengthSq() < 1e-6) _colN.copy(FWD); else _colN.normalize();
+            if (_colN.dot(FWD) < -0.1) _colN.addScaledVector(FWD, 0.65).addScaledVector(out, 0.35).normalize();
+            const pen = need - dist;
+            if (pen > wristPush.length()) wristPush.copy(_colN).multiplyScalar(pen);
+          }
+        }
+      }
+      if (wristPush.lengthSq() > 1e-5) {
+        aim(s + 'ひじ', s + '手首', pw.clone().add(wristPush).sub(pe2).normalize());
+      }
+    }
+    if (arms['左'] && arms['右']) {
+      const L = arms['左'], R = arms['右'];
+      const dPalm = L.palm.distanceTo(R.palm);
+      const dFore = closestOnSeg(L.wrist, R.elbow, R.wrist, _colA).distanceTo(L.wrist);
+      const sep = Math.min(dPalm, dFore);
+      if (sep < 0.82) {
+        const push = (0.82 - sep) * 0.52;
+        for (const s of ['左', '右']) {
+          const pe = wp(byName.get(s + 'ひじ')), pw = wp(byName.get(s + '手首'));
+          const out = LEFT.clone().multiplyScalar(s === '左' ? 1 : -1);
+          aim(s + 'ひじ', s + '手首', pw.addScaledVector(out, push).addScaledVector(FWD, push * 0.25).sub(pe).normalize());
+        }
+      }
+    }
+  }
+}
+
+function applySoftPush(alpha = 1, refMap = null) {
+  if (!mesh || !softBones.length) return;
+  mesh.updateMatrixWorld(true);
+  const segs = getArmSegments();
+  for (const sb of softBones) {
+    const b = sb.bone;
+    const refQ = refMap?.get(b);
+    const curQ = refQ ? b.quaternion.clone() : null;
+    if (refQ) { b.quaternion.copy(refQ); b.updateMatrixWorld(true); }
+    let targetQ = refQ ? refQ.clone() : b.quaternion.clone();
+    if (segs.length) {
+      const origin = wp(b);
+      const tip = sb.tailBone ? wp(sb.tailBone) : sb.localTail.clone().applyMatrix4(b.matrixWorld);
+      const dir = _colB.subVectors(tip, origin);
+      const len = dir.length();
+      if (len >= 1e-4) {
+        dir.divideScalar(len);
+        const mid = origin.clone().addScaledVector(dir, len * 0.65);
+        let pushX = 0, pushY = 0, pushZ = 0, maxT = 0;
+        for (const seg of segs) {
+          closestOnSeg(mid, seg.a, seg.b, _colA);
+          const dist = mid.distanceTo(_colA), reach = seg.r + sb.radius;
+          if (dist < reach) {
+            const t = 1 - dist / reach;
+            _colN.subVectors(mid, _colA);
+            if (_colN.lengthSq() < 1e-6) _colN.copy(FWD); else _colN.normalize();
+            pushX += _colN.x * t; pushY += _colN.y * t; pushZ += _colN.z * t;
+            if (t > maxT) maxT = t;
+          }
+        }
+        if (maxT > 0) {
+          const desired = dir.clone().add(new V3(pushX, pushY, pushZ).multiplyScalar(0.85)).normalize();
+          _colQ.setFromUnitVectors(dir, desired);
+          const angle = 2 * Math.acos(THREE.MathUtils.clamp(_colQ.w, -1, 1));
+          const maxAngle = 28 * DEG;
+          if (angle > maxAngle) _colQ.slerp(new Q(), 1 - maxAngle / angle);
+          b.parent.getWorldQuaternion(_colW);
+          targetQ = _colW.clone().invert().multiply(_colQ).multiply(_colW).multiply(targetQ);
+        }
+      }
+    }
+    if (curQ) b.quaternion.copy(curQ);
+    if (alpha >= 1) b.quaternion.copy(targetQ);
+    else b.quaternion.slerp(targetQ, alpha);
+  }
+}
 const PRESETS = {
   Rest() {},
   Running() {
@@ -518,7 +711,9 @@ const PRESETS = {
   },
 };
 function applyPreset(name) {
-  pushUndo(); resetBones(); PRESETS[name](); select(null); afterEdit();
+  pushUndo(); resetBones(); PRESETS[name]();
+  if (name !== 'Rest') { clearHandsFromBody(); applySoftPush(1); }
+  select(null); afterEdit();
 }
 for (const n of Object.keys(PRESETS)) { const b = document.createElement('button'); b.textContent = n; b.onclick = () => applyPreset(n); $('presets').append(b); }
 
@@ -588,21 +783,197 @@ addEventListener('keydown', (e) => {
 // ---------- loading ----------
 const loader = new MMDLoader();
 let vtuber = false, savedStudio = null;
+let vtuberBase = null, vtuberHair = [], lastFrame = 0;
+let vtuberPoseName = 'Clasped', vtuberFaceName = 'Neutral';
+const _idleE = new THREE.Euler(), _idleQ = new Q(), _idleTargetQ = new Q(), _idleTargetP = new V3();
+const VTUBER_IDLE_BONES = ['グルーブ', '上半身', '上半身2', '上半身3', '首', '頭', '両目', '左肩', '右肩', '左腕', '右腕', '左ひじ', '右ひじ', '左手首', '右手首', '左耳', '右耳'];
+const VTUBER_POSES = {
+  Clasped() {
+    for (const s of ['左', '右']) limb(s, '腕', 'ひじ', '手首', [0.16, -0.95, 0.24], [0.36, -0.78, -0.45]);
+  },
+  Relaxed() {
+    for (const s of ['左', '右']) limb(s, '腕', 'ひじ', '手首', [0, -1, 0.15], [0.12, -1, 0.1]);
+  },
+  'Hand on chest'() {
+    limb('右', '腕', 'ひじ', '手首', [0.25, -0.88, 0.12], [0.45, 0.52, -0.72]);
+    limb('左', '腕', 'ひじ', '手首', [0.04, -1, 0.14], [0.12, -1, 0.08]);
+  },
+  'Hands on hips'() {
+    tilt('上半身', UP, BACK(), 3);
+    for (const s of ['左', '右']) limb(s, '腕', 'ひじ', '手首', [-0.22, -0.72, 0.65], [0.15, -0.35, -0.92]);
+  },
+  Thinking() {
+    limb('右', '腕', 'ひじ', '手首', [0.45, -0.68, 0.18], [0.25, 0.88, -0.42]);
+    limb('左', '腕', 'ひじ', '手首', [0.15, -0.95, 0.1], [0.45, -0.35, -0.82]);
+    tilt('頭', UP, LEFT, 6);
+  },
+  'Open / Smile'() {
+    for (const s of ['左', '右']) limb(s, '腕', 'ひじ', '手首', [0.12, -0.92, 0.28], [0.45, -0.75, 0.18]);
+    tilt('頭', UP, LEFT, -5);
+  },
+  Denial() {
+    limb('右', '腕', 'ひじ', '手首', [0.32, -0.78, 0.38], [0.48, 0.82, 0.18]);
+    limb('左', '腕', 'ひじ', '手首', [0, -1, 0.15], [0.12, -1, 0.1]);
+    tilt('頭', FWD, LEFT, 8);
+  },
+  Downcast() {
+    for (const s of ['左', '右']) limb(s, '腕', 'ひじ', '手首', [0.16, -0.95, 0.24], [0.36, -0.78, -0.45]);
+    tilt('首', FWD, DOWN(), 6); tilt('頭', FWD, DOWN(), 10);
+  },
+};
 const speech = createSpeech({ ready: () => !!mesh, setMouth: value => {
   if (!mesh || !vtuber) return;
   for (const vowel of ['あ', 'い', 'う', 'え', 'お']) setMorph(vowel, vowel === 'あ' ? value : 0);
 } });
-function frameFace() {
+function syncZoomUI() {
+  const dist = camera.position.distanceTo(orbit.target);
+  const el = $('vtuberZoom'), out = $('zoomValue');
+  if (el) el.value = String(THREE.MathUtils.clamp(dist, +el.min, +el.max).toFixed(1));
+  if (out) out.value = dist.toFixed(1);
+}
+function setVtuberZoom(dist) {
+  const dir = camera.position.clone().sub(orbit.target);
+  if (dir.lengthSq() < 1e-6) dir.copy(FWD);
+  camera.position.copy(orbit.target).add(dir.normalize().multiplyScalar(dist));
+  orbit.update();
+  syncZoomUI();
+}
+orbit.addEventListener('change', () => { if (vtuber) syncZoomUI(); });
+function frameFace(dist = 13) {
   if (!mesh) return;
   const head = byName.get('頭');
   const target = head ? wp(head) : new V3(0, 16, 0);
   target.y -= 0.6;
-  setCam(target.clone().addScaledVector(FWD, 10).add(new V3(0, 0.3, 0)), target);
+  setCam(target.clone().addScaledVector(FWD, dist).add(new V3(0, 0.3, 0)), target);
+  syncZoomUI();
+}
+function captureVtuberBase() {
+  vtuberBase = new Map();
+  vtuberHair = [];
+  for (const name of VTUBER_IDLE_BONES) {
+    const b = byName.get(name);
+    if (b) vtuberBase.set(b, { q: b.quaternion.clone(), p: b.position.clone() });
+  }
+  let idx = 0;
+  for (const sb of softBones) {
+    const b = sb.bone;
+    const base = { q: b.quaternion.clone(), p: b.position.clone() };
+    vtuberBase.set(b, base);
+    if (/^Sp_He_(Hair|Acc)/i.test(b.name)) {
+      const m = b.name.match(/_(\d+)$/);
+      vtuberHair.push({ bone: b, base, depth: m ? Math.min(3, +m[1]) : 0, phase: (idx++ * 0.73) % (Math.PI * 2) });
+    }
+  }
+}
+const FACE_MORPH_NAMES = [...new Set(Object.values(FACES).flatMap((f) => Object.keys(f)))];
+const FACE_MOUTH_MORPHS = new Set(['にこり口', 'にやり', 'ん', 'む', 'ん2', 'おお', 'はわ']);
+function refreshVtuberButtons() {
+  for (const b of $('vtuberPoses').children) b.classList.toggle('on', b.dataset.name === vtuberPoseName);
+  for (const b of $('vtuberFaces').children) b.classList.toggle('on', b.dataset.name === vtuberFaceName);
+}
+function applyVtuberPoseTarget(name) {
+  vtuberPoseName = name;
+  refreshVtuberButtons();
+  if (!mesh || !vtuber) return;
+  const prev = vtuberBase ? new Map([...vtuberBase.keys()].map((b) => [b, { q: b.quaternion.clone(), p: b.position.clone() }])) : null;
+  resetBones();
+  (VTUBER_POSES[name] || VTUBER_POSES.Clasped)();
+  if ($('avoidClipping')?.checked) clearHandsFromBody();
+  solveGrants(); mesh.updateMatrixWorld(true);
+  captureVtuberBase();
+  if (prev) for (const [b, s] of prev) { b.quaternion.copy(s.q); b.position.copy(s.p); }
+}
+function setVtuberFace(name) {
+  vtuberFaceName = name;
+  refreshVtuberButtons();
 }
 function enterVtuberPose() {
   resetBones();
-  for (const side of ['左', '右']) limb(side, '腕', 'ひじ', '手首', [0, -1, 0.15], [0.15, -1, 0.12]);
-  mesh.morphTargetInfluences.fill(0); solveGrants(); mesh.updateMatrixWorld(true); frameFace();
+  (VTUBER_POSES[vtuberPoseName] || VTUBER_POSES.Clasped)();
+  if ($('avoidClipping')?.checked) clearHandsFromBody();
+  mesh.morphTargetInfluences.fill(0);
+  for (const [k, v] of Object.entries(FACES[vtuberFaceName] || {})) setMorph(k, v);
+  solveGrants(); mesh.updateMatrixWorld(true); frameFace();
+  captureVtuberBase();
+  if ($('avoidClipping')?.checked) applySoftPush(1);
+  refreshVtuberButtons();
+}
+function blendIdleRot(name, rx, ry, rz, alpha) {
+  const b = byName.get(name), base = b && vtuberBase?.get(b);
+  if (!base) return;
+  _idleTargetQ.copy(base.q).multiply(_idleQ.setFromEuler(_idleE.set(rx * DEG, ry * DEG, rz * DEG, 'XYZ')));
+  b.quaternion.slerp(_idleTargetQ, alpha);
+}
+function tickVtuberIdle(now, dt) {
+  if (!vtuberBase) return;
+  const alpha = 1 - Math.exp(-dt * 5.5);
+  const targetFace = FACES[vtuberFaceName] || {}, talking = speech.isActive();
+  for (const name of FACE_MORPH_NAMES) {
+    const idx = mesh.morphTargetDictionary[name];
+    if (idx === undefined) continue;
+    const goal = talking && FACE_MOUTH_MORPHS.has(name) ? 0 : (targetFace[name] || 0);
+    mesh.morphTargetInfluences[idx] += (goal - mesh.morphTargetInfluences[idx]) * alpha;
+  }
+  const avoid = $('avoidClipping')?.checked;
+  if (!$('idleSway')?.checked) {
+    const softSet = avoid ? new Set(softBones.map((sb) => sb.bone)) : null;
+    for (const [b, base] of vtuberBase) {
+      b.position.lerp(base.p, alpha);
+      if (!softSet || !softSet.has(b)) b.quaternion.slerp(base.q, alpha);
+    }
+    if (avoid) {
+      const refMap = new Map();
+      for (const sb of softBones) { const base = vtuberBase.get(sb.bone); if (base) refMap.set(sb.bone, base.q); }
+      applySoftPush(alpha, refMap);
+    }
+    return;
+  }
+  const breath = Math.sin(now * 1.15);
+  const sway = 0.65 * Math.sin(now * 0.52) + 0.35 * Math.sin(now * 0.83 + 1.3);
+  const headYaw = 0.6 * Math.sin(now * 0.38 + 0.7) + 0.4 * Math.sin(now * 0.67 + 2.4);
+  const headRoll = 0.65 * Math.sin(now * 0.45 + 1.8) + 0.35 * Math.sin(now * 0.74 + 0.2);
+  const headPitch = 0.55 * Math.sin(now * 0.58 + 0.5) + 0.45 * Math.sin(now * 1.15 - 0.4);
+
+  const groove = byName.get('グルーブ'), gBase = groove && vtuberBase.get(groove);
+  if (gBase) {
+    _idleTargetP.set(gBase.p.x + sway * 0.1, gBase.p.y + breath * 0.04, gBase.p.z);
+    groove.position.lerp(_idleTargetP, alpha);
+  }
+
+  blendIdleRot('上半身', breath * 0.4, sway * 0.7, sway * 0.95, alpha);
+  blendIdleRot('上半身2', breath * 0.75, sway * 0.35, sway * 0.75, alpha);
+  blendIdleRot('上半身3', breath * 0.55, 0, sway * 0.4, alpha);
+  blendIdleRot('左肩', 0, 0, breath * 0.65, alpha);
+  blendIdleRot('右肩', 0, 0, -breath * 0.65, alpha);
+  blendIdleRot('左腕', 0, 0, -breath * 0.45, alpha);
+  blendIdleRot('右腕', 0, 0, breath * 0.45, alpha);
+  blendIdleRot('左ひじ', 0, 0, 0, alpha);
+  blendIdleRot('右ひじ', 0, 0, 0, alpha);
+  blendIdleRot('左手首', 0, 0, 0, alpha);
+  blendIdleRot('右手首', 0, 0, 0, alpha);
+  blendIdleRot('首', headPitch * 0.7, headYaw * 1.2, headRoll * 0.95, alpha);
+  blendIdleRot('頭', headPitch * 1.25, headYaw * 2.1, headRoll * 1.9, alpha);
+  blendIdleRot('両目', -headPitch * 0.35, -headYaw * 0.65 + 0.75 * Math.sin(now * 0.31 + 2.1), 0, alpha);
+
+  const earPulse = (phase, period) => { const u = (now + phase) % period; return u < 0.6 ? 0.5 - 0.5 * Math.cos((u / 0.6) * Math.PI * 2) : 0; };
+  blendIdleRot('左耳', 0, 0, 0.7 * Math.sin(now * 0.7 + 0.4) + 2.4 * earPulse(1.2, 6.8), alpha);
+  blendIdleRot('右耳', 0, 0, -(0.7 * Math.sin(now * 0.75 + 1.9) + 2.4 * earPulse(4.1, 8.3)), alpha);
+
+  const refMap = new Map();
+  for (const h of vtuberHair) {
+    const lag = h.depth * 0.32, amp = 0.65 + h.depth * 0.4;
+    const rz = (-Math.sin((now - lag) * 0.52 + h.phase * 0.15) - 0.3 * Math.sin((now - lag) * 1.15 + h.phase)) * amp;
+    const rx = Math.sin((now - lag) * 0.8 + h.phase * 0.7) * amp * 0.3;
+    const q = h.base.q.clone().multiply(_idleQ.setFromEuler(_idleE.set(rx * DEG, 0, rz * DEG, 'XYZ')));
+    if (avoid) refMap.set(h.bone, q); else h.bone.quaternion.slerp(q, alpha);
+  }
+  for (const sb of softBones) {
+    if (refMap.has(sb.bone)) continue;
+    const base = vtuberBase.get(sb.bone);
+    if (!base) continue;
+    if (avoid) refMap.set(sb.bone, base.q); else sb.bone.quaternion.slerp(base.q, alpha);
+  }
+  if (avoid) applySoftPush(alpha, refMap);
 }
 function switchTab(next) {
   if (next === vtuber) return;
@@ -613,20 +984,34 @@ function switchTab(next) {
     if (mesh) enterVtuberPose();
   } else {
     props.visible = true;
-    if (savedStudio && mesh) { restore(savedStudio.pose); props.add(...savedStudio.props); setCam(savedStudio.camera, savedStudio.target); overlay.visible = savedStudio.bones; }
-    else overlay.visible = true;
+    if (savedStudio && mesh) { restore(savedStudio.pose); if (savedStudio.props.length) props.add(...savedStudio.props); setCam(savedStudio.camera, savedStudio.target); overlay.visible = savedStudio.bones; }
+    else {
+      if (mesh) { resetBones(); mesh.morphTargetInfluences.fill(0); refreshFields(); renderTree(); renderMorphs(); frontCam(); }
+      overlay.visible = true;
+    }
     savedStudio = null;
   }
-  vtuber = next; orbit.enabled = !next;
+  vtuber = next; orbit.enabled = true; orbit.enableRotate = !next; orbit.enableZoom = true; orbit.enablePan = true;
   document.body.classList.toggle('vtuber', next);
   for (const [id, active] of [['poseTab', !next], ['vtuberTab', next]]) { $(id).classList.toggle('on', active); $(id).setAttribute('aria-selected', String(active)); }
   resize();
 }
 $('poseTab').onclick = () => switchTab(false);
 $('vtuberTab').onclick = () => switchTab(true);
-$('reframe').onclick = frameFace;
+$('reframe').onclick = () => frameFace();
+$('vtuberZoom').oninput = () => { if (vtuber) setVtuberZoom(+$('vtuberZoom').value); };
+$('avoidClipping').onchange = () => { if (vtuber) applyVtuberPoseTarget(vtuberPoseName); };
+for (const n of Object.keys(VTUBER_POSES)) {
+  const b = document.createElement('button'); b.textContent = n; b.dataset.name = n;
+  b.onclick = () => applyVtuberPoseTarget(n); $('vtuberPoses').append(b);
+}
+for (const n of Object.keys(FACES)) {
+  const b = document.createElement('button'); b.textContent = n; b.dataset.name = n;
+  b.onclick = () => setVtuberFace(n); $('vtuberFaces').append(b);
+}
+refreshVtuberButtons();
 function load(url) {
-  speech.stop(); savedStudio = null;
+  speech.stop(); savedStudio = null; vtuberBase = null; vtuberHair = []; bodyColliders = []; softBones = [];
   $('status').textContent = 'Loading…';
   if (mesh) { tc.detach(); scene.remove(mesh); }
   loader.load(url, (m) => {
@@ -653,16 +1038,66 @@ function load(url) {
       add('ひじ', '手首', FWD, 150);
     }
     pins.clear(); undoStack.length = 0; redoStack.length = 0; selected = null;
-    buildOverlay(); renderColls(); renderTree(); renderMorphs(); refreshFields(); frontCam();
+    buildCollisionRig(); buildOverlay(); renderColls(); renderTree(); renderMorphs(); refreshFields(); frontCam();
     $('status').textContent = `${bones.length} bones · ${Object.keys(mesh.morphTargetDictionary).length} morphs`;
     speech.loaded(); if (vtuber) { enterVtuberPose(); overlay.visible = false; }
+    if (OVERLAY) overlayModelReady();
   }, (e) => { if (e.total) $('status').textContent = `Loading… ${Math.round((e.loaded / e.total) * 100)}%`; },
   (err) => { $('status').textContent = 'Failed to load: ' + err; console.error(err); });
 }
 $('modelSel').onchange = (e) => load(e.target.value);
 
+// ---------- overlay mode ----------
+let overlayActive = false, overlayStarted = false, lastRender = 0, overlayCharacters = null;
+function frameWaistUp() {
+  const head = byName.get('頭'), waist = byName.get('上半身');
+  if (!head || !waist) return frameFace();
+  // Top of the whole model (ear tips) so nothing is cropped; margin covers idle sway.
+  // Measured on the skinned (posed) vertices; the geometry's own bounding box is the bind pose.
+  mesh.updateMatrixWorld(true);
+  let top = -Infinity;
+  const v = new V3(), count = mesh.geometry.attributes.position.count;
+  for (let i = 0; i < count; i++) top = Math.max(top, mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld).y);
+  const earTop = top + 0.4, bottom = wp(waist).y - 0.5;
+  // Ears sit at 86% of the view height; the top strip stays clear for the speech bubble.
+  const height = (earTop - bottom) / 0.86;
+  const target = new V3(wp(head).x, bottom + height / 2, wp(head).z);
+  // vertical view at distance d is 2·d·tan(fov/2)
+  const dist = height / (2 * Math.tan((camera.fov / 2) * DEG));
+  setCam(target.clone().addScaledVector(FWD, dist), target);
+}
+function overlayModelReady() {
+  orbit.enabled = false;
+  frameWaistUp();
+  if (overlayStarted) return;
+  overlayStarted = true;
+  startOverlay({
+    play: (bytes) => speech.play(bytes),
+    setFace: (name) => setVtuberFace(name),
+    setActive: (active) => { overlayActive = active; },
+    isOverHer(x, y) {
+      if (!mesh) return false;
+      const r = renderer.domElement.getBoundingClientRect();
+      ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ndc, camera);
+      return ray.intersectObject(mesh, false).length > 0;
+    },
+  }, overlayCharacters);
+}
+if (OVERLAY) document.body.classList.add('overlay');
+switchTab(true);
+
 renderer.setAnimationLoop((t) => {
-  if (mesh) { tickAnims(t / 1000); if (vtuber) speech.tick(t / 1000); solveGrants(); updateOverlay(); }
+  const now = t / 1000;
+  if (OVERLAY) { // 30 fps while she reacts or talks, 10 fps idle
+    const fps = overlayActive || speech.isActive() ? 30 : 10;
+    if (now - lastRender < 1 / fps - 0.002) return;
+    lastRender = now;
+  }
+  const dt = lastFrame ? Math.min(0.1, Math.max(0, now - lastFrame)) : 1 / 60;
+  lastFrame = now;
+  if (mesh) { tickAnims(now); if (vtuber) { speech.tick(now); tickVtuberIdle(now, dt); } solveGrants(); updateOverlay(); }
   orbit.update(); renderer.render(scene, camera);
 });
-load($('modelSel').value);
+if (OVERLAY) loadCharacters().then((characters) => { overlayCharacters = characters; load(characters.current.model); });
+else load($('modelSel').value);
