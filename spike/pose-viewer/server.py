@@ -14,7 +14,9 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from notify_hub import NotifyHub, validate_notification  # noqa: E402
-from voice_lines import LINES, LINE_NAME_RE, available_lines, line_path, missing_lines  # noqa: E402
+from voice_lines import (LINES, LINE_NAME_RE, PREFERRED_STYLE, SAMPLING, available_lines,  # noqa: E402
+                         line_path, record_line, stale_lines)
+from voice_dataset import dataset_root, records, save_labels, style_references, reference_for
 
 PROJECT = Path(__file__).resolve().parents[2]
 VIEWER = PROJECT / 'spike' / 'pose-viewer'
@@ -80,14 +82,15 @@ def load_engine():
         STATE.update(state='error', message='Voice model failed to load. Check the server terminal.')
 
 
-def synthesize(text, speed=1):
+def synthesize(text, speed=1, style='original'):
     """Run GPT-SoVITS for one line and return WAV bytes. Caller holds LOCK."""
     import numpy as np
     import soundfile as sf
-    inputs = dict(text=text, text_lang='all_ja', ref_audio_path=str(WORK / 'reference.wav'),
-                  prompt_text=(WORK / 'reference.auto.txt').read_text(encoding='utf-8-sig'),
+    reference, prompt = reference_for(WORK, style)
+    inputs = dict(text=text, text_lang='all_ja', ref_audio_path=str(reference),
+                  prompt_text=prompt,
                   prompt_lang='all_ja', seed=42, batch_size=1, text_split_method='cut0',
-                  parallel_infer=False, speed_factor=speed)
+                  parallel_infer=False, speed_factor=speed, **SAMPLING)
     chunks = []
     for sr, chunk in ENGINE.run(inputs):
         chunks.append(chunk)
@@ -97,14 +100,17 @@ def synthesize(text, speed=1):
 
 
 def generate_missing_lines():
-    for name in missing_lines(WORK):
+    """(Re)generate overlay lines that are missing or stale, preferring an approved calm reference."""
+    style = PREFERRED_STYLE if PREFERRED_STYLE in style_references(WORK) else 'original'
+    for name in stale_lines(WORK, style):
         try:
             with LOCK:
-                audio = synthesize(LINES[name])
+                audio = synthesize(LINES[name], 1, style)
             path = line_path(WORK, name)
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(audio)
-            print('Generated voice line', name, flush=True)
+            record_line(WORK, name, style)
+            print('Generated voice line', name, 'with style', style, flush=True)
         except Exception:
             import traceback
             traceback.print_exc()
@@ -144,6 +150,15 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == '/api/status':
             self.respond(200, {**STATE, 'busy': LOCK.locked(), 'max_chars': 400})
+        elif path == '/api/voice-data':
+            self.respond(200, {'clips': records(WORK)})
+        elif path == '/api/voice-styles':
+            self.respond(200, {'styles': [{'id': 'original', 'label': 'Original reference'}] +
+                         [{'id': style, 'label': style, 'clip': item['id']} for style, item in sorted(style_references(WORK).items())]})
+        elif path.startswith('/voice-data/'):
+            self.directory = str(dataset_root(WORK))
+            self.path = self.path[len('/voice-data'):]
+            super().do_GET()
         elif path == '/api/events':
             self.stream_events()
         elif path == '/api/lines':
@@ -194,6 +209,16 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         if not self.trusted():
             return
+        if self.path == '/api/voice-labels':
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 2000000 or self.headers.get_content_type() != 'application/json':
+                    raise ValueError('Expected clip annotations as JSON')
+                saved = save_labels(WORK, json.loads(self.rfile.read(length)))
+                self.respond(200, {'saved': saved})
+            except (ValueError, TypeError) as error:
+                self.respond(400, {'error': str(error)})
+            return
         if self.path == '/api/notify':
             self.accept_notify()
             return
@@ -213,8 +238,12 @@ class Handler(SimpleHTTPRequestHandler):
             speed = data.get('speed', 1)
             if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not 0.5 <= speed <= 1.5:
                 raise ValueError('Speed must be between 0.5 and 1.5')
+            style = data.get('style', 'original')
+            if not isinstance(style, str):
+                raise ValueError('Invalid emotion')
+            reference_for(WORK, style)
         except (ValueError, TypeError):
-            self.respond(400, {'error': 'Enter 1–400 characters and a speed between 0.5 and 1.5'})
+            self.respond(400, {'error': 'Check text, speed, and that the selected emotion has an approved 3–10 second reference clip'})
             return
         if STATE['state'] != 'ready':
             self.respond(503, {'error': STATE['message']})
@@ -223,7 +252,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.respond(409, {'error': 'Voice model is busy. Wait a moment and try again.'})
             return
         try:
-            self.respond(200, synthesize(text.strip(), speed), 'audio/wav')
+            self.respond(200, synthesize(text.strip(), speed, style), 'audio/wav')
         except Exception:
             import traceback
             traceback.print_exc()

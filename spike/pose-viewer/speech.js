@@ -11,6 +11,7 @@ export function createSpeech({ setMouth, ready }) {
   function buttons() {
     $('speakText').disabled = !ready() || requesting || (local() ? localState !== 'ready' || serverBusy : !voices.length);
     $('voiceSel').disabled = local();
+    $('voiceEmotion').disabled = !local();
     $('playClip').disabled = !clip || !ready();
   }
   function refreshVoices() {
@@ -27,6 +28,17 @@ export function createSpeech({ setMouth, ready }) {
       if (!response.ok) throw new Error('Unavailable');
       const data = await response.json();
       localState = data.state; serverBusy = data.busy;
+      const stylesResponse = await fetch('/api/voice-styles', { signal: AbortSignal.timeout(4000), cache: 'no-store' });
+      if (stylesResponse.ok) {
+        const { styles } = await stylesResponse.json();
+        const picker = $('voiceEmotion'), previous = picker.value;
+        const signature = JSON.stringify(styles);
+        if (picker.dataset.styles !== signature) {
+          picker.replaceChildren(...styles.map(s => new Option(s.label, s.id)));
+          if (styles.some(s => s.id === previous)) picker.value = previous;
+          picker.dataset.styles = signature;
+        }
+      }
       $('localVoiceStatus').textContent = data.busy ? 'Voice model is generating audio…' : data.message;
     } catch {
       localState = 'offline'; serverBusy = false;
@@ -75,7 +87,7 @@ export function createSpeech({ setMouth, ready }) {
         if (token !== generation) return;
         const response = await fetch('/api/tts', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
-          body: JSON.stringify({ text, speed: +$('speechRate').value })
+          body: JSON.stringify({ text, speed: +$('speechRate').value, style: $('voiceEmotion').value })
         });
         if (!response.ok) {
           const data = await response.json().catch(() => ({}));

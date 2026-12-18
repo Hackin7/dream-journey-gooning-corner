@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server  # noqa: E402
 from notify_hub import validate_notification  # noqa: E402
-from voice_lines import LINES, missing_lines  # noqa: E402
+from voice_lines import LINES, SAMPLING, line_path, record_line, stale_lines  # noqa: E402
 
 VALID = {'kind': 'finished', 'agentId': 'a1', 'title': 'Fix login', 'project': 'proj', 'at': '2026-12-18T00:00:00Z'}
 
@@ -28,10 +28,32 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_notification(['not', 'an', 'object'])
 
-    def test_missing_lines(self):
+    def test_stale_lines_when_missing(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(sorted(missing_lines(Path(d))), sorted(LINES))
+            self.assertEqual(sorted(stale_lines(Path(d), 'original')), sorted(LINES))
             self.assertEqual(len(LINES), 5)
+
+    def test_recorded_line_is_fresh_until_style_changes(self):
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            line_path(work, 'finished-1').parent.mkdir()
+            line_path(work, 'finished-1').write_bytes(b'RIFF')
+            record_line(work, 'finished-1', 'original')
+            self.assertNotIn('finished-1', stale_lines(work, 'original'))
+            self.assertIn('finished-1', stale_lines(work, 'calm'))
+
+    def test_unrecorded_old_file_is_stale(self):
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            line_path(work, 'failed-1').parent.mkdir()
+            line_path(work, 'failed-1').write_bytes(b'RIFF')  # generated before the manifest existed
+            self.assertIn('failed-1', stale_lines(work, 'original'))
+
+    def test_lines_are_neutral(self):
+        for text in LINES.values():
+            for mark in ('！', '!', '…', 'ねえ', '？'):
+                self.assertNotIn(mark, text)
+        self.assertLess(SAMPLING['temperature'], 1)
 
 
 class ServerTests(unittest.TestCase):
