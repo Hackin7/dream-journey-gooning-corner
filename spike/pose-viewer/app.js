@@ -14,9 +14,17 @@ const OVERLAY = new URLSearchParams(location.search).has('overlay');
 
 // ---------- scene ----------
 const view = $('view');
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: OVERLAY });
-renderer.setPixelRatio(devicePixelRatio);
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: OVERLAY, powerPreference: 'default' });
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
 view.appendChild(renderer.domElement);
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  $('status').textContent = 'WebGL context lost — reload to restore';
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  resize();
+  if ($('modelSel')?.value) load($('modelSel').value);
+});
 const scene = new THREE.Scene();
 scene.background = OVERLAY ? null : new THREE.Color(0x393939);
 scene.add(new THREE.AmbientLight(0xffffff, 1.6));
@@ -39,9 +47,12 @@ tc.addEventListener('dragging-changed', (e) => { orbit.enabled = !e.value; });
 
 function resize() {
   const w = view.clientWidth, h = view.clientHeight;
+  if (!w || !h) return;
   renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
 }
-addEventListener('resize', resize); resize();
+addEventListener('resize', resize);
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(view);
+resize();
 
 // ---------- model state ----------
 let mesh = null, bones = [], byName = new Map();
@@ -844,7 +855,9 @@ function frameFace(dist = 13) {
   const head = byName.get('頭');
   const target = head ? wp(head) : new V3(0, 16, 0);
   target.y -= 0.6;
-  setCam(target.clone().addScaledVector(FWD, dist).add(new V3(0, 0.3, 0)), target);
+  const aspect = camera.aspect || 1;
+  const d = aspect < 0.85 ? dist * (0.85 / Math.max(aspect, 0.45)) : dist;
+  setCam(target.clone().addScaledVector(FWD, d).add(new V3(0, 0.3, 0)), target);
   syncZoomUI();
 }
 function captureVtuberBase() {
@@ -1010,11 +1023,46 @@ for (const n of Object.keys(FACES)) {
   b.onclick = () => setVtuberFace(n); $('vtuberFaces').append(b);
 }
 refreshVtuberButtons();
+function disposeMesh(m) {
+  if (!m) return;
+  m.geometry?.dispose();
+  const mats = Array.isArray(m.material) ? m.material : [m.material];
+  for (const mat of mats) {
+    if (!mat) continue;
+    for (const v of Object.values(mat)) if (v?.isTexture) v.dispose();
+    mat.dispose();
+  }
+}
+function pruneEmptyMorphs(m) {
+  const pos = m.geometry?.morphAttributes?.position;
+  const basePos = m.geometry?.attributes?.position?.array;
+  if (!pos?.length || !basePos || !m.morphTargetDictionary) return;
+  const relative = !!m.geometry.morphTargetsRelative;
+  const entries = Object.entries(m.morphTargetDictionary);
+  const keepPos = [], dict = {};
+  for (const [name, idx] of entries) {
+    const attr = pos[idx];
+    if (!attr) continue;
+    let nonZero = false;
+    const arr = attr.array;
+    for (let i = 0; i < arr.length; i++) {
+      if (arr[i] !== (relative ? 0 : basePos[i])) { nonZero = true; break; }
+    }
+    if (!nonZero) continue;
+    dict[name] = keepPos.length;
+    keepPos.push(attr);
+  }
+  if (keepPos.length === pos.length) return;
+  m.geometry.morphAttributes.position = keepPos;
+  m.morphTargetDictionary = dict;
+  m.morphTargetInfluences = new Array(keepPos.length).fill(0);
+}
 function load(url) {
   speech.stop(); savedStudio = null; vtuberBase = null; vtuberHair = []; bodyColliders = []; softBones = [];
   $('status').textContent = 'Loading…';
-  if (mesh) { tc.detach(); scene.remove(mesh); }
+  if (mesh) { tc.detach(); scene.remove(mesh); disposeMesh(mesh); mesh = null; }
   loader.load(url, (m) => {
+    pruneEmptyMorphs(m);
     mesh = m; scene.add(mesh);
     bones = mesh.skeleton.bones; byName = new Map(bones.map((b) => [b.name, b]));
     restPos = bones.map((b) => b.position.clone());
