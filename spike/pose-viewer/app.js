@@ -671,6 +671,7 @@ function captureVtuberBase() {
   }
 }
 const FACE_MORPH_NAMES = [...new Set(Object.values(FACES).flatMap((f) => Object.keys(f)))];
+const FACE_MOUTH_MORPHS = new Set(['にこり口', 'にやり', 'ん', 'む', 'ん2', 'おお', 'はわ']);
 function refreshVtuberButtons() {
   for (const b of $('vtuberPoses').children) b.classList.toggle('on', b.dataset.name === vtuberPoseName);
   for (const b of $('vtuberFaces').children) b.classList.toggle('on', b.dataset.name === vtuberFaceName);
@@ -708,11 +709,11 @@ function blendIdleRot(name, rx, ry, rz, alpha) {
 function tickVtuberIdle(now, dt) {
   if (!vtuberBase) return;
   const alpha = 1 - Math.exp(-dt * 5.5);
-  const targetFace = FACES[vtuberFaceName] || {};
+  const targetFace = FACES[vtuberFaceName] || {}, talking = speech.isActive();
   for (const name of FACE_MORPH_NAMES) {
     const idx = mesh.morphTargetDictionary[name];
     if (idx === undefined) continue;
-    const goal = targetFace[name] || 0;
+    const goal = talking && FACE_MOUTH_MORPHS.has(name) ? 0 : (targetFace[name] || 0);
     mesh.morphTargetInfluences[idx] += (goal - mesh.morphTargetInfluences[idx]) * alpha;
   }
   if (!$('idleSway')?.checked) {

@@ -75,6 +75,7 @@ export function createSpeech({ setMouth, ready }) {
       const rate = target > amount ? 14 : 9;
       amount += (target - amount) * (1 - Math.exp(-dt * rate));
       if (speaking || analyser || amount > 0.001) setMouth(amount);
-    }
+    },
+    isActive: () => speaking || !!analyser
   };
 }
