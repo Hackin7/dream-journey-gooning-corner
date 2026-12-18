@@ -95,7 +95,12 @@ overlay page: play pre-generated line WAV + lip-sync + expression + bubble
   - several: 「いくつか終わってるよ！」
 - If voice isn't ready yet, events still flow; the overlay shows the bubble silently.
 
-### 3. Overlay page — `spike/pose-viewer/overlay.html` + `overlay.js`
+### 3. Overlay page — `?overlay=1` mode of the existing viewer + `overlay.js`
+
+> Planning change: `app.js` is one tightly coupled module (rig, posing, VTuber idle all share
+> state), so extracting shared modules would risk the studio. Instead the existing page gets an
+> `?overlay=1` mode that reuses everything in place; new overlay logic lives in `overlay.js` and
+> `notify-queue.js`.
 
 - Transparent three.js canvas (`alpha: true`, clear alpha 0), waist-up framing facing the viewer,
   same toon materials as the viewer.
