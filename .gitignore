@@ -1,1 +1,4 @@
-spike/pose-viewer/models/
+# Local credentials and generated voice assets
+.env
+.env.*
+!.env.example
