@@ -838,10 +838,18 @@ let overlayActive = false, overlayStarted = false, lastRender = 0;
 function frameWaistUp() {
   const head = byName.get('頭'), waist = byName.get('上半身');
   if (!head || !waist) return frameFace();
-  const headY = wp(head).y, waistY = wp(waist).y;
-  const target = new V3(wp(head).x, (headY + waistY) / 2 + 1.2, wp(head).z);
-  // vertical view at distance d is 2·d·tan(fov/2); leave room for the speech bubble above her head
-  const dist = (headY - waistY + 5) / (2 * Math.tan((camera.fov / 2) * DEG));
+  // Top of the whole model (ear tips) so nothing is cropped; margin covers idle sway.
+  // Measured on the skinned (posed) vertices; the geometry's own bounding box is the bind pose.
+  mesh.updateMatrixWorld(true);
+  let top = -Infinity;
+  const v = new V3(), count = mesh.geometry.attributes.position.count;
+  for (let i = 0; i < count; i++) top = Math.max(top, mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld).y);
+  const earTop = top + 0.4, bottom = wp(waist).y - 0.5;
+  // Ears sit at 86% of the view height; the top strip stays clear for the speech bubble.
+  const height = (earTop - bottom) / 0.86;
+  const target = new V3(wp(head).x, bottom + height / 2, wp(head).z);
+  // vertical view at distance d is 2·d·tan(fov/2)
+  const dist = height / (2 * Math.tan((camera.fov / 2) * DEG));
   setCam(target.clone().addScaledVector(FWD, dist), target);
 }
 function overlayModelReady() {

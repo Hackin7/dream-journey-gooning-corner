@@ -39,6 +39,8 @@ session finishes, needs your permission, or fails.
   (`paseo.cmd` lives in `%LOCALAPPDATA%\Programs\Paseo\resources\bin`.) Sub-agents, background
   helpers and cancelled turns are ignored.
 - **Using it:** clicks pass through everywhere except her and the speech bubble. Drag her to move
-  (position is remembered). Click the bubble to dismiss it. Tray icon: Mute voice, Hide/Show, Quit.
+  (position is remembered). Click a line in the bubble to open that session in Paseo (uses Paseo's
+  `paseo://h/<server-id>/agent/<id>` link); clicking anywhere on the bubble dismisses it.
+  Tray icon: Mute voice, Hide/Show, Quit.
 - **Testing without Paseo:** `curl -X POST http://127.0.0.1:9870/api/notify -H "Content-Type: application/json" -d '{"kind":"finished","agentId":"t1","title":"Test","project":"demo","at":"x"}'`
 - **Limits:** the overlay URL is fixed to port 9870 in the plugin.

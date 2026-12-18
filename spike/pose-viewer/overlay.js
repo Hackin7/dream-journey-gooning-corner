@@ -2,6 +2,7 @@
 import { createNotifyQueue, pickLine, bubbleLines } from './notify-queue.js';
 
 const BUBBLE_MS = 15000;
+const MAX_ROWS = 5; // matches bubbleLines() in notify-queue.js
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function startOverlay(api) {
@@ -42,9 +43,16 @@ export function startOverlay(api) {
     api.setActive(true);
     try {
       api.setFace(reaction.face);
-      bubble.replaceChildren(...bubbleLines(reaction.items).map((text) => {
+      // Each row opens its own session in Paseo; a trailing "+N more" row just dismisses.
+      bubble.replaceChildren(...bubbleLines(reaction.items).map((text, i) => {
         const row = document.createElement('div');
         row.textContent = text;
+        const item = reaction.items[i];
+        if (item && i < MAX_ROWS) {
+          row.className = 'open';
+          row.title = 'Open in Paseo';
+          row.addEventListener('click', () => bridge?.openAgent?.(item.agentId));
+        }
         return row;
       }));
       bubble.hidden = false;

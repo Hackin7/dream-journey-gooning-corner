@@ -2,6 +2,9 @@
 const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const { spawn } = require('child_process');
+const { agentLink } = require('./paseo-link.js');
 
 const OVERLAY_URL = process.env.OVERLAY_URL || 'http://127.0.0.1:9870/?overlay=1';
 const WIDTH = 360, HEIGHT = 480, MARGIN = 12;
@@ -9,6 +12,8 @@ const captureArg = process.argv.indexOf('--capture'); // dev aid: --capture <fil
 const capturePath = captureArg > 0 ? process.argv[captureArg + 1] : null;
 
 let win = null, tray = null, dragTimer = null, muted = false;
+const PASEO_HOME = process.env.PASEO_HOME || path.join(os.homedir(), '.paseo');
+const PASEO_EXE = process.env.PASEO_EXE || path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Paseo', 'Paseo.exe');
 const positionFile = () => path.join(app.getPath('userData'), 'position.json');
 
 function initialPosition() {
@@ -73,6 +78,14 @@ function createWindow() {
   }, 20000);
 }
 
+// Opens (or focuses) the agent in the running Paseo app via its internal deep link.
+ipcMain.on('overlay:open-agent', (_e, agentId) => {
+  let serverId = '';
+  try { serverId = fs.readFileSync(path.join(PASEO_HOME, 'server-id'), 'utf8').trim(); } catch { return; }
+  const link = agentLink(serverId, String(agentId));
+  if (!link || !fs.existsSync(PASEO_EXE)) return;
+  spawn(PASEO_EXE, [link], { detached: true, stdio: 'ignore' }).unref();
+});
 ipcMain.on('overlay:interactive', (_e, on) => {
   win.setIgnoreMouseEvents(!on, { forward: true });
 });
