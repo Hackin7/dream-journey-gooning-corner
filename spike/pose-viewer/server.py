@@ -2,6 +2,7 @@
 import argparse
 import io
 import json
+import queue
 import os
 from pathlib import Path
 import shutil
@@ -11,12 +12,17 @@ import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from notify_hub import NotifyHub, validate_notification  # noqa: E402
+from voice_lines import LINES, LINE_NAME_RE, available_lines, line_path, missing_lines  # noqa: E402
+
 PROJECT = Path(__file__).resolve().parents[2]
 VIEWER = PROJECT / 'spike' / 'pose-viewer'
 STATE = {'state': 'loading', 'message': 'Loading local voice model…'}
 LOCK = threading.Lock()
 ENGINE = None
 WORK = None
+HUB = NotifyHub()
 
 
 class LocalHTTPServer(ThreadingHTTPServer):
@@ -67,10 +73,41 @@ def load_engine():
         ENGINE.text_preprocessor = ModelTextPreprocessor(ENGINE.bert_model, ENGINE.bert_tokenizer, ENGINE.configs.device)
         STATE.update(state='ready', message='Local reference voice ready · reference transcript is unreviewed')
         print('Voice model ready.', flush=True)
+        generate_missing_lines()
     except Exception:
         import traceback
         traceback.print_exc()
         STATE.update(state='error', message='Voice model failed to load. Check the server terminal.')
+
+
+def synthesize(text, speed=1):
+    """Run GPT-SoVITS for one line and return WAV bytes. Caller holds LOCK."""
+    import numpy as np
+    import soundfile as sf
+    inputs = dict(text=text, text_lang='all_ja', ref_audio_path=str(WORK / 'reference.wav'),
+                  prompt_text=(WORK / 'reference.auto.txt').read_text(encoding='utf-8-sig'),
+                  prompt_lang='all_ja', seed=42, batch_size=1, text_split_method='cut0',
+                  parallel_infer=False, speed_factor=speed)
+    chunks = []
+    for sr, chunk in ENGINE.run(inputs):
+        chunks.append(chunk)
+    result = io.BytesIO()
+    sf.write(result, np.concatenate(chunks), sr, format='WAV', subtype='PCM_16')
+    return result.getvalue()
+
+
+def generate_missing_lines():
+    for name in missing_lines(WORK):
+        try:
+            with LOCK:
+                audio = synthesize(LINES[name])
+            path = line_path(WORK, name)
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(audio)
+            print('Generated voice line', name, flush=True)
+        except Exception:
+            import traceback
+            traceback.print_exc()
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -104,13 +141,61 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if not self.trusted():
             return
-        if urlsplit(self.path).path == '/api/status':
+        path = urlsplit(self.path).path
+        if path == '/api/status':
             self.respond(200, {**STATE, 'busy': LOCK.locked(), 'max_chars': 400})
+        elif path == '/api/events':
+            self.stream_events()
+        elif path == '/api/lines':
+            self.respond(200, {'lines': available_lines(WORK)})
+        elif path.startswith('/api/lines/'):
+            name = path[len('/api/lines/'):]
+            name = name[:-4] if name.endswith('.wav') else ''
+            if LINE_NAME_RE.match(name) and name in LINES and line_path(WORK, name).is_file():
+                self.respond(200, line_path(WORK, name).read_bytes(), 'audio/wav')
+            else:
+                self.respond(404, {'error': 'Unknown line'})
         else:
             super().do_GET()
 
+    def stream_events(self):
+        q = HUB.subscribe()
+        try:
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(b'retry: 3000\n\n')
+            self.wfile.flush()
+            while True:
+                try:
+                    message = 'data: ' + json.dumps(q.get(timeout=15), ensure_ascii=False) + '\n\n'
+                except queue.Empty:
+                    message = ': ping\n\n'
+                self.wfile.write(message.encode('utf-8'))
+                self.wfile.flush()
+        except OSError:
+            pass  # Subscriber went away.
+        finally:
+            HUB.unsubscribe(q)
+
+    def accept_notify(self):
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 4096 or self.headers.get_content_type() != 'application/json':
+                raise ValueError('Expected a small JSON request')
+            notification = validate_notification(json.loads(self.rfile.read(length)))
+        except ValueError:
+            self.respond(400, {'error': 'Invalid notification'})
+            return
+        HUB.publish(notification)
+        self.respond(200, {'ok': True})
+
     def do_POST(self):
         if not self.trusted():
+            return
+        if self.path == '/api/notify':
+            self.accept_notify()
             return
         if self.path != '/api/tts':
             self.respond(404, {'error': 'Unknown endpoint'})
@@ -138,18 +223,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.respond(409, {'error': 'Voice model is busy. Wait a moment and try again.'})
             return
         try:
-            import numpy as np
-            import soundfile as sf
-            inputs = dict(text=text.strip(), text_lang='all_ja', ref_audio_path=str(WORK / 'reference.wav'),
-                          prompt_text=(WORK / 'reference.auto.txt').read_text(encoding='utf-8-sig'),
-                          prompt_lang='all_ja', seed=42, batch_size=1, text_split_method='cut0',
-                          parallel_infer=False, speed_factor=speed)
-            chunks = []
-            for sr, chunk in ENGINE.run(inputs):
-                chunks.append(chunk)
-            result = io.BytesIO()
-            sf.write(result, np.concatenate(chunks), sr, format='WAV', subtype='PCM_16')
-            self.respond(200, result.getvalue(), 'audio/wav')
+            self.respond(200, synthesize(text.strip(), speed), 'audio/wav')
         except Exception:
             import traceback
             traceback.print_exc()
