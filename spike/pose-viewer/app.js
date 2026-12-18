@@ -679,7 +679,10 @@ function switchTab(next) {
   } else {
     props.visible = true;
     if (savedStudio && mesh) { restore(savedStudio.pose); props.add(...savedStudio.props); setCam(savedStudio.camera, savedStudio.target); overlay.visible = savedStudio.bones; }
-    else overlay.visible = true;
+    else {
+      if (mesh) { resetBones(); mesh.morphTargetInfluences.fill(0); refreshFields(); renderTree(); renderMorphs(); frontCam(); }
+      overlay.visible = true;
+    }
     savedStudio = null;
   }
   vtuber = next; orbit.enabled = !next;
