@@ -4,3 +4,4 @@
 !.env.example
 /.voice-work/
 /.superpowers/
+overlay-app/node_modules/

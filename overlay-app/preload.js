@@ -1,0 +1,9 @@
+// Exposes the minimal bridge spike/pose-viewer/overlay.js uses. Nothing else reaches the page.
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('overlayBridge', {
+  setInteractive: (on) => ipcRenderer.send('overlay:interactive', !!on),
+  dragStart: () => ipcRenderer.send('overlay:drag-start'),
+  dragEnd: () => ipcRenderer.send('overlay:drag-end'),
+  onMute: (callback) => ipcRenderer.on('overlay:mute', (_event, muted) => callback(!!muted)),
+});
