@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toNotification } from "./map.ts";
+import { toNotification } from "../shared/map.ts";
 
 const now = new Date("2026-12-18T12:00:00.000Z");
 const agent = { id: "a1", title: "Fix login", cwd: "D:\\Github\\proj-x", parentAgentId: null };

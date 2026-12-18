@@ -23,3 +23,22 @@ For the pose viewer without the local model, run `python -m http.server 8765 --b
 The viewer uses three.js from a CDN, so first load requires internet access. Keep the PMX models and their adjacent texture directories intact. SoCLaaS conversational replies are a separate integration; no API key is needed for this speech path.
 
 See [voice training notes](VOICE-TRAINING.md).
+
+## Desktop overlay (Paseo notifications)
+
+Dream Journey can sit in the bottom-right corner of your desktop and tell you when a Paseo
+session finishes, needs your permission, or fails.
+
+- **Start:** `./start-overlay.ps1` from the repo root. It starts the voice server if needed, then the
+  Electron window in `overlay-app/`. On first run the five voice lines are generated into
+  `.voice-work/lines/` (delete that folder to regenerate them).
+- **Paseo plugin:** `paseo-plugin/dream-journey-notify/`. Install once with
+  `paseo plugin install <repo>\paseo-plugin\dream-journey-notify --host 127.0.0.1:6767`;
+  after editing it, `paseo plugin reload dream-journey-notify --host 127.0.0.1:6767`;
+  remove with `paseo plugin uninstall dream-journey-notify --host 127.0.0.1:6767`.
+  (`paseo.cmd` lives in `%LOCALAPPDATA%\Programs\Paseo\resources\bin`.) Sub-agents, background
+  helpers and cancelled turns are ignored.
+- **Using it:** clicks pass through everywhere except her and the speech bubble. Drag her to move
+  (position is remembered). Click the bubble to dismiss it. Tray icon: Mute voice, Hide/Show, Quit.
+- **Testing without Paseo:** `curl -X POST http://127.0.0.1:9870/api/notify -H "Content-Type: application/json" -d '{"kind":"finished","agentId":"t1","title":"Test","project":"demo","at":"x"}'`
+- **Limits:** the overlay URL is fixed to port 9870 in the plugin.

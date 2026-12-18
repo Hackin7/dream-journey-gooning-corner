@@ -1,5 +1,5 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { toNotification, type HookName, type HookPayload } from "./map.js";
+import { toNotification, type HookName, type HookPayload } from "./shared/map.js";
 
 // Where the Dream Journey overlay's local server listens (spike/pose-viewer/server.py).
 const OVERLAY_URL = "http://127.0.0.1:9870";
