@@ -138,6 +138,10 @@
  #speechPanel .vgrid { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:6px; }
  #speechPanel .vgrid button { margin:0; padding:6px 8px; font-size:13px; text-align:left; }
  #speechStatus { line-height:1.6; color:#dac6ed; }
+ body.petting #view canvas { cursor:grab; touch-action:none; }
+ body.petting.pet-active #view canvas { cursor:grabbing; }
+ .pet-heart { position:absolute; pointer-events:none; user-select:none; font-size:20px; line-height:1; color:#ffb6d9; text-shadow:0 1px 4px rgba(0,0,0,.45); transform:translate(-50%,-50%); animation:petFloat .95s ease-out forwards; z-index:5; }
+ @keyframes petFloat { 0% { opacity:0; transform:translate(-50%,-40%) scale(.7); } 20% { opacity:1; } 100% { opacity:0; transform:translate(calc(-50% + var(--dx, 0px)),-115px) scale(1.25); } }
  @media(max-width:750px) {
    body.vtuber { grid-template-columns:1fr; grid-template-rows:42px minmax(260px,1fr) minmax(200px,38dvh); }
    body.vtuber header { grid-column:1; overflow-x:auto; white-space:nowrap; }
@@ -159,6 +163,7 @@
   <h2>Dream Journey</h2><p>A little time together.</p>
   <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
     <button id="reframe">Face camera</button>
+    <button id="petBtn" aria-pressed="false">Pet</button>
     <label style="display:inline-flex;align-items:center;gap:6px;margin:10px 0 0"><input id="idleSway" type="checkbox" checked> Idle sway</label>
     <label style="display:inline-flex;align-items:center;gap:6px;margin:10px 0 0"><input id="avoidClipping" type="checkbox" checked> Avoid clipping</label>
   </div>

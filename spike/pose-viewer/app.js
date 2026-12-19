@@ -796,6 +796,8 @@ const loader = new MMDLoader();
 let vtuber = false, savedStudio = null;
 let vtuberBase = null, vtuberHair = [], lastFrame = 0;
 let vtuberPoseName = 'Clasped', vtuberFaceName = 'Neutral';
+let petMode = false, petPointerId = null, petLast = null, petEnergy = 0, petTilt = 0, petNod = 0, petLastHeart = 0;
+const PET_FACE = { にっこり: 0.9, にこ: 0.85, にこり口: 0.75, でれ: 0.6 };
 const _idleE = new THREE.Euler(), _idleQ = new Q(), _idleTargetQ = new Q(), _idleTargetP = new V3();
 const VTUBER_IDLE_BONES = ['グルーブ', '上半身', '上半身2', '上半身3', '首', '頭', '両目', '左肩', '右肩', '左腕', '右腕', '左ひじ', '右ひじ', '左手首', '右手首', '左耳', '右耳'];
 const VTUBER_POSES = {
@@ -917,22 +919,94 @@ function blendIdleRot(name, rx, ry, rz, alpha) {
   _idleTargetQ.copy(base.q).multiply(_idleQ.setFromEuler(_idleE.set(rx * DEG, ry * DEG, rz * DEG, 'XYZ')));
   b.quaternion.slerp(_idleTargetQ, alpha);
 }
+function setPetMode(next) {
+  petMode = !!(next && vtuber && !OVERLAY);
+  petPointerId = null; petLast = null;
+  document.body.classList.toggle('petting', petMode);
+  document.body.classList.remove('pet-active');
+  const btn = $('petBtn');
+  if (btn) { btn.classList.toggle('on', petMode); btn.setAttribute('aria-pressed', String(petMode)); }
+  if (vtuber && !OVERLAY) orbit.enabled = !petMode;
+}
+function spawnPetHeart(clientX, clientY) {
+  const r = view.getBoundingClientRect();
+  const el = document.createElement('span');
+  el.className = 'pet-heart';
+  el.textContent = Math.random() < 0.78 ? '♥' : '✦';
+  el.style.left = `${clientX - r.left}px`;
+  el.style.top = `${clientY - r.top}px`;
+  el.style.setProperty('--dx', `${Math.round((Math.random() - 0.5) * 34)}px`);
+  view.appendChild(el);
+  el.addEventListener('animationend', () => el.remove(), { once: true });
+}
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (!vtuber || !petMode || !mesh || e.button > 0) return;
+  petPointerId = e.pointerId;
+  petLast = [e.clientX, e.clientY];
+  renderer.domElement.setPointerCapture?.(e.pointerId);
+  document.body.classList.add('pet-active');
+  petEnergy = Math.min(1, petEnergy + 0.45);
+  petNod = Math.min(1, petNod + 0.65);
+  petLastHeart = performance.now();
+  spawnPetHeart(e.clientX, e.clientY);
+});
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (!vtuber || !petMode || petPointerId !== e.pointerId || !petLast) return;
+  const dx = e.clientX - petLast[0], dy = e.clientY - petLast[1];
+  const dist = Math.hypot(dx, dy);
+  petLast = [e.clientX, e.clientY];
+  if (dist > 1) {
+    petEnergy = Math.min(1, petEnergy + dist * 0.006);
+    petTilt = THREE.MathUtils.clamp(petTilt + dx * 0.015, -1, 1);
+    petNod = Math.min(1, petNod + dist * 0.008);
+    const nowMs = performance.now();
+    if (nowMs - petLastHeart > 180) {
+      petLastHeart = nowMs;
+      spawnPetHeart(e.clientX, e.clientY);
+    }
+  }
+});
+function endPet(e) {
+  if (petPointerId !== e.pointerId) return;
+  petPointerId = null; petLast = null;
+  document.body.classList.remove('pet-active');
+}
+renderer.domElement.addEventListener('pointerup', endPet);
+renderer.domElement.addEventListener('pointercancel', endPet);
+
 function tickVtuberIdle(now, dt) {
   if (!vtuberBase) return;
   const alpha = 1 - Math.exp(-dt * 5.5);
+  petEnergy = Math.max(0, petEnergy - dt * (petPointerId !== null ? 0.15 : 0.65));
+  petTilt *= Math.exp(-dt * 5);
+  petNod *= Math.exp(-dt * 6);
   const targetFace = FACES[vtuberFaceName] || {}, talking = speech.isActive();
   for (const name of FACE_MORPH_NAMES) {
     const idx = mesh.morphTargetDictionary[name];
     if (idx === undefined) continue;
-    const goal = talking && FACE_MOUTH_MORPHS.has(name) ? 0 : (targetFace[name] || 0);
+    const baseGoal = targetFace[name] || 0;
+    const petGoal = PET_FACE[name] ? baseGoal + (PET_FACE[name] - baseGoal) * petEnergy : baseGoal * (1 - petEnergy * 0.6);
+    const goal = talking && FACE_MOUTH_MORPHS.has(name) ? 0 : petGoal;
     mesh.morphTargetInfluences[idx] += (goal - mesh.morphTargetInfluences[idx]) * alpha;
   }
   const avoid = $('avoidClipping')?.checked;
+  const petEar = petEnergy * (8 + 4 * Math.sin(now * 9));
+  const petHeadPitch = petEnergy * 5.5 + petNod * 4;
+  const petNeckPitch = petEnergy * 3.5 + petNod * 2.5;
+  const petHeadYaw = petTilt * 4;
+  const petHeadRoll = petTilt * 6;
+  const petNeckRoll = petTilt * 3.5;
   if (!$('idleSway')?.checked) {
     const softSet = avoid ? new Set(softBones.map((sb) => sb.bone)) : null;
     for (const [b, base] of vtuberBase) {
       b.position.lerp(base.p, alpha);
       if (!softSet || !softSet.has(b)) b.quaternion.slerp(base.q, alpha);
+    }
+    if (petEnergy > 0.005 || Math.abs(petTilt) > 0.005 || petNod > 0.005) {
+      blendIdleRot('首', petNeckPitch, 0, petNeckRoll, alpha);
+      blendIdleRot('頭', petHeadPitch, petHeadYaw, petHeadRoll, alpha);
+      blendIdleRot('左耳', 0, 0, petEar, alpha);
+      blendIdleRot('右耳', 0, 0, -petEar, alpha);
     }
     if (avoid) {
       const refMap = new Map();
@@ -964,18 +1038,18 @@ function tickVtuberIdle(now, dt) {
   blendIdleRot('右ひじ', 0, 0, 0, alpha);
   blendIdleRot('左手首', 0, 0, 0, alpha);
   blendIdleRot('右手首', 0, 0, 0, alpha);
-  blendIdleRot('首', headPitch * 0.7, headYaw * 1.2, headRoll * 0.95, alpha);
-  blendIdleRot('頭', headPitch * 1.25, headYaw * 2.1, headRoll * 1.9, alpha);
+  blendIdleRot('首', headPitch * 0.7 + petNeckPitch, headYaw * 1.2, headRoll * 0.95 + petNeckRoll, alpha);
+  blendIdleRot('頭', headPitch * 1.25 + petHeadPitch, headYaw * 2.1 + petHeadYaw, headRoll * 1.9 + petHeadRoll, alpha);
   blendIdleRot('両目', -headPitch * 0.35, -headYaw * 0.65 + 0.75 * Math.sin(now * 0.31 + 2.1), 0, alpha);
 
   const earPulse = (phase, period) => { const u = (now + phase) % period; return u < 0.6 ? 0.5 - 0.5 * Math.cos((u / 0.6) * Math.PI * 2) : 0; };
-  blendIdleRot('左耳', 0, 0, 0.7 * Math.sin(now * 0.7 + 0.4) + 2.4 * earPulse(1.2, 6.8), alpha);
-  blendIdleRot('右耳', 0, 0, -(0.7 * Math.sin(now * 0.75 + 1.9) + 2.4 * earPulse(4.1, 8.3)), alpha);
+  blendIdleRot('左耳', 0, 0, 0.7 * Math.sin(now * 0.7 + 0.4) + 2.4 * earPulse(1.2, 6.8) + petEar, alpha);
+  blendIdleRot('右耳', 0, 0, -(0.7 * Math.sin(now * 0.75 + 1.9) + 2.4 * earPulse(4.1, 8.3)) - petEar, alpha);
 
   const refMap = new Map();
   for (const h of vtuberHair) {
     const lag = h.depth * 0.32, amp = 0.65 + h.depth * 0.4;
-    const rz = (-Math.sin((now - lag) * 0.52 + h.phase * 0.15) - 0.3 * Math.sin((now - lag) * 1.15 + h.phase)) * amp;
+    const rz = (-Math.sin((now - lag) * 0.52 + h.phase * 0.15) - 0.3 * Math.sin((now - lag) * 1.15 + h.phase)) * amp + petTilt * 3.5;
     const rx = Math.sin((now - lag) * 0.8 + h.phase * 0.7) * amp * 0.3;
     const q = h.base.q.clone().multiply(_idleQ.setFromEuler(_idleE.set(rx * DEG, 0, rz * DEG, 'XYZ')));
     if (avoid) refMap.set(h.bone, q); else h.bone.quaternion.slerp(q, alpha);
@@ -1004,7 +1078,8 @@ function switchTab(next) {
     }
     savedStudio = null;
   }
-  vtuber = next; orbit.enabled = true; orbit.enableRotate = !next; orbit.enableZoom = true; orbit.enablePan = true;
+  vtuber = next; if (!next) setPetMode(false);
+  orbit.enabled = !petMode; orbit.enableRotate = !next; orbit.enableZoom = true; orbit.enablePan = true;
   document.body.classList.toggle('vtuber', next);
   for (const [id, active] of [['poseTab', !next], ['vtuberTab', next]]) { $(id).classList.toggle('on', active); $(id).setAttribute('aria-selected', String(active)); }
   resize();
@@ -1012,6 +1087,7 @@ function switchTab(next) {
 $('poseTab').onclick = () => switchTab(false);
 $('vtuberTab').onclick = () => switchTab(true);
 $('reframe').onclick = () => frameFace();
+$('petBtn').onclick = () => setPetMode(!petMode);
 $('vtuberZoom').oninput = () => { if (vtuber) setVtuberZoom(+$('vtuberZoom').value); };
 $('avoidClipping').onchange = () => { if (vtuber) applyVtuberPoseTarget(vtuberPoseName); };
 for (const n of Object.keys(VTUBER_POSES)) {
