@@ -18,7 +18,7 @@ if (-not (Test-VoiceServer)) {
 $app = Join-Path $PSScriptRoot 'overlay-app'
 Push-Location $app
 try {
-  if (-not (Test-Path 'node_modules')) { npm install --no-audit --no-fund }
+  if (-not (Test-Path 'node_modules/@getpaseo/client')) { npm install --no-audit --no-fund }
   # npm may skip Electron's download script; fetch the binary if it's missing.
   if (-not (Test-Path 'node_modules/electron/dist/electron.exe')) { node node_modules/electron/install.js }
   $env:OVERLAY_URL = "http://127.0.0.1:$Port/?overlay=1"
