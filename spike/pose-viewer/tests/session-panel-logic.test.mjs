@@ -40,14 +40,14 @@ test('mergeMessage updates existing id in place and reconciles optimistic user m
   assert.equal(list.length, 2);
   assert.equal(list[1].text, 'bash (completed)');
 
-  list = mergeMessage(list, { id: 'asst-1', role: 'assistant', text: 'Hello ', seq: 10 });
-  list = mergeMessage(list, { id: 'asst-1', role: 'assistant', text: 'world!', seq: 11 });
-  list = mergeMessage(list, { id: 'asst-1', role: 'assistant', text: 'world!', seq: 11 });
+  list = mergeMessage(list, { id: 'asst-1', role: 'assistant', text: 'ha', seq: 10 });
+  list = mergeMessage(list, { id: 'asst-1', role: 'assistant', text: 'ha', seq: 11 });
+  list = mergeMessage(list, { id: 'asst-1', role: 'assistant', text: 'ha', seq: 11 });
   assert.equal(list.length, 3);
-  assert.equal(list[2].text, 'Hello world!');
+  assert.equal(list[2].text, 'haha');
 
-  list = mergeMessage(list, { id: 'asst-1', role: 'assistant', text: 'Hello world! Done.', seq: 12 });
-  assert.equal(list[2].text, 'Hello world! Done.');
+  list = mergeMessage(list, { id: 'asst-1', role: 'assistant', text: '!', seq: 12 });
+  assert.equal(list[2].text, 'haha!');
 });
 
 test('statusMeta and formatRelativeTime produce concise labels', () => {

@@ -59,7 +59,7 @@ export function mergeMessage(messages, incoming) {
           typeof prev.text === 'string' && typeof incoming.text === 'string') {
         if (incoming.seq != null && prev.seq != null && incoming.seq === prev.seq) {
           nextText = prev.text;
-        } else if (!incoming.text.startsWith(prev.text)) {
+        } else {
           nextText = prev.text + incoming.text;
         }
       }
