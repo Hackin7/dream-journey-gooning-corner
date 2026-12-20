@@ -169,6 +169,19 @@ class Handler(SimpleHTTPRequestHandler):
             return False
         return True
 
+    def send_header(self, keyword, value):
+        if keyword.lower() == 'cache-control':
+            self._cache_control_sent = True
+        super().send_header(keyword, value)
+
+    def end_headers(self):
+        # Static files otherwise carry only Last-Modified, which lets Chromium reuse stale
+        # JS modules for hours (e.g. after a branch switch). no-cache revalidates via 304.
+        if not getattr(self, '_cache_control_sent', False):
+            super().send_header('Cache-Control', 'no-cache')
+        self._cache_control_sent = False
+        super().end_headers()
+
     def respond(self, code, body, content_type='application/json'):
         if isinstance(body, dict):
             body = json.dumps(body, ensure_ascii=False).encode('utf-8')
