@@ -51,7 +51,7 @@ function createTransport(bridge) {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) return { ok: false, error: data.error || `HTTP ${res.status}` };
-        return { ok: true, message: data.message };
+        return { ok: true, message: data.message, localOnly: true };
       } catch {
         return { ok: false, error: 'Could not send message' };
       }
@@ -195,8 +195,11 @@ export function createSessionUI({ bridge, onPanelStateChange = () => {} } = {}) 
       input.value = text;
       chatError = res?.error || 'Could not send message';
       renderChat();
-    } else if (res.message) {
-      messages = mergeMessage(messages, res.message);
+    } else {
+      if (res.message) messages = mergeMessage(messages, res.message);
+      if (res.localOnly) {
+        chatError = 'Browser preview only: saved locally, not delivered to Paseo. Use the Electron overlay app to send.';
+      }
       renderChat();
     }
     input.focus();
