@@ -104,8 +104,9 @@ function setPanelState(open) {
     win.setIgnoreMouseEvents(false, { forward: true });
     win.focus();
   } else {
+    const workArea = screen.getDisplayMatching(current).workArea;
     const collapsed = computeCollapsedBounds({
-      x: current.x, y: current.y, collapsedWidth: WIDTH, height: HEIGHT, panelWidth: PANEL_WIDTH, side: panelSide,
+      x: current.x, y: current.y, collapsedWidth: WIDTH, height: HEIGHT, panelWidth: PANEL_WIDTH, side: panelSide, workArea,
     });
     panelOpen = false;
     if (win.isFocused()) win.blur();

@@ -30,6 +30,22 @@ test('expands to the right when near the left edge of the display', () => {
   assert.deepEqual(collapsed, { x: 40, y: 560, width: 360, height: 480 });
 });
 
+test('clamps expanded bounds within workArea when neither side has full room', () => {
+  const narrow = { x: 0, y: 0, width: 800, height: 600 };
+  const expanded = computeExpandedBounds({
+    x: 200, y: 100, collapsedWidth: 360, height: 480, panelWidth: 340, workArea: narrow,
+  });
+  assert.equal(expanded.x >= narrow.x, true);
+  assert.equal(expanded.x + expanded.width <= narrow.x + narrow.width, true);
+  assert.deepEqual(expanded, { x: 100, y: 100, width: 700, height: 480, side: 'right' });
+
+  const tiny = { x: 0, y: 0, width: 640, height: 600 };
+  const clamped = computeExpandedBounds({
+    x: 150, y: 100, collapsedWidth: 360, height: 480, panelWidth: 340, workArea: tiny,
+  });
+  assert.deepEqual(clamped, { x: 0, y: 100, width: 640, height: 480, side: 'right' });
+});
+
 test('collapsedOrigin adjusts saved position when dragging while expanded left', () => {
   assert.deepEqual(collapsedOrigin({ x: 1000, y: 500, panelWidth: 340, panelOpen: true, side: 'left' }), { x: 1340, y: 500 });
   assert.deepEqual(collapsedOrigin({ x: 40, y: 500, panelWidth: 340, panelOpen: true, side: 'right' }), { x: 40, y: 500 });
