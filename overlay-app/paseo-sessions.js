@@ -94,17 +94,39 @@ function normalizeTimelineEntries(entries) {
   return messages;
 }
 
+function parseListenUrl(listen) {
+  if (typeof listen !== 'string' || !listen.trim()) return null;
+  const s = listen.trim();
+  if (/^wss?:\/\//i.test(s)) return s;
+  const m = s.match(/^(?:\[([^\]]+)\]|([^:]*)):(\d+)$/);
+  if (!m) return null;
+  let host = m[1] || m[2] || '127.0.0.1';
+  const port = Number(m[3]);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+  if (host === '0.0.0.0' || host === '::' || host === '*') host = '127.0.0.1';
+  const formattedHost = host.includes(':') ? `[${host}]` : host;
+  return `ws://${formattedHost}:${port}/ws`;
+}
+
 function readPaseoConfig(paseoHome, env = process.env) {
   let url = env.PASEO_URL || DEFAULT_PASEO_URL;
   let password = env.PASEO_PASSWORD || undefined;
   if (paseoHome) {
     try {
       const raw = JSON.parse(fs.readFileSync(path.join(paseoHome, 'config.json'), 'utf8'));
-      if (!env.PASEO_URL && typeof raw?.daemon?.port === 'number') {
-        url = `ws://127.0.0.1:${raw.daemon.port}/ws`;
+      if (!env.PASEO_URL) {
+        const fromListen = parseListenUrl(raw?.daemon?.listen);
+        if (fromListen) {
+          url = fromListen;
+        } else if (typeof raw?.daemon?.port === 'number') {
+          url = `ws://127.0.0.1:${raw.daemon.port}/ws`;
+        }
       }
-      if (!password && typeof raw?.daemon?.password === 'string' && raw.daemon.password) {
-        password = raw.daemon.password;
+      if (!password) {
+        const cfgPassword = raw?.daemon?.auth?.password ?? raw?.daemon?.password;
+        if (typeof cfgPassword === 'string' && cfgPassword) {
+          password = cfgPassword;
+        }
       }
     } catch { /* no local config.json or unreadable */ }
   }

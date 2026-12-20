@@ -42,9 +42,17 @@ test('normalizeTimelineEntries maps user, assistant, tool_call, error, and notif
   ]);
 });
 
-test('readPaseoConfig reads daemon port and password from config.json and respects env overrides', () => {
+test('readPaseoConfig reads daemon.listen, daemon.port, and auth password and respects env overrides', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paseo-cfg-'));
   try {
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+      daemon: { listen: '0.0.0.0:7878', auth: { password: 'pw-auth' } },
+    }));
+    assert.deepEqual(readPaseoConfig(dir, {}), { url: 'ws://127.0.0.1:7878/ws', password: 'pw-auth' });
+
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ daemon: { listen: '[::1]:7979' } }));
+    assert.deepEqual(readPaseoConfig(dir, {}), { url: 'ws://[::1]:7979/ws', password: undefined });
+
     fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ daemon: { port: 7777, password: 'secret' } }));
     assert.deepEqual(readPaseoConfig(dir, {}), { url: 'ws://127.0.0.1:7777/ws', password: 'secret' });
     assert.deepEqual(readPaseoConfig(dir, { PASEO_URL: 'ws://127.0.0.1:9999/ws', PASEO_PASSWORD: 'override' }), {
