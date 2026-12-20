@@ -25,6 +25,9 @@ body.hovering #modeToggle, #modeToggle:focus-visible { opacity: 1; }
 body.overlay.mode-tasks #view,
 body.overlay.mode-tasks #charNav { display: none !important; }
 
+/* Keep Previous-character button clear of the left-anchored session panel on wide viewports */
+body.overlay.panel-open:not(.panel-right):not(.mode-tasks) #prevChar { left: 344px; right: auto; }
+
 /* Expanded Electron window (700x480) keeps the character anchored at 360px on the right (or left) */
 @media (max-width: 760px) {
   body.overlay.panel-open:not(.mode-tasks) #view { left: auto; right: 0; width: 360px; }
