@@ -5,19 +5,41 @@ const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
 const { agentLink } = require('./paseo-link.js');
+const { computeExpandedBounds, computeCollapsedBounds, collapsedOrigin } = require('./window-layout.js');
+const { createPaseoSessionBridge, readPaseoConfig } = require('./paseo-sessions.js');
 const characters = require('../spike/pose-viewer/characters.json');
 
 const OVERLAY_URL = process.env.OVERLAY_URL || 'http://127.0.0.1:9870/?overlay=1';
-const WIDTH = 360, HEIGHT = 480, MARGIN = 12;
+const WIDTH = 360, HEIGHT = 480, PANEL_WIDTH = 340, MARGIN = 12;
 const captureArg = process.argv.indexOf('--capture'); // dev aid: --capture <file.png> saves a screenshot after 20 s
 const capturePath = captureArg > 0 ? process.argv[captureArg + 1] : null;
 
 let win = null, tray = null, dragTimer = null, muted = false;
+let panelOpen = false, panelSide = 'left', overlayMode = 'character';
+let paseoBridge = null;
+
 const PASEO_HOME = process.env.PASEO_HOME || path.join(os.homedir(), '.paseo');
 const PASEO_EXE = process.env.PASEO_EXE || path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Paseo', 'Paseo.exe');
 const positionFile = () => path.join(app.getPath('userData'), 'position.json');
 const characterFile = () => path.join(app.getPath('userData'), 'character.json');
+const modeFile = () => path.join(app.getPath('userData'), 'mode.json');
 const CHARACTER_ID = /^[a-z0-9-]{1,60}$/;
+const VALID_MODES = new Set(['character', 'tasks']);
+
+function loadOverlayMode() {
+  try {
+    const { mode } = JSON.parse(fs.readFileSync(modeFile(), 'utf8'));
+    if (VALID_MODES.has(mode)) return mode;
+  } catch { /* nothing saved yet */ }
+  return 'character';
+}
+
+function saveOverlayMode(mode) {
+  if (!VALID_MODES.has(mode)) return;
+  overlayMode = mode;
+  try { fs.writeFileSync(modeFile(), JSON.stringify({ mode })); } catch { /* ignore */ }
+  if (tray) buildTrayMenu();
+}
 
 // Start on the character picked last time (the page validates it against characters.json).
 function startUrl() {
@@ -47,8 +69,51 @@ function initialPosition() {
 }
 
 function savePosition() {
+  if (!win) return;
   const [x, y] = win.getPosition();
-  fs.writeFileSync(positionFile(), JSON.stringify({ x, y }));
+  const origin = collapsedOrigin({ x, y, panelWidth: PANEL_WIDTH, panelOpen, side: panelSide });
+  fs.writeFileSync(positionFile(), JSON.stringify(origin));
+}
+
+function applyBounds(bounds) {
+  if (!win) return;
+  win.setResizable(true);
+  win.setBounds({
+    x: Math.round(bounds.x),
+    y: Math.round(bounds.y),
+    width: Math.round(bounds.width),
+    height: Math.round(bounds.height),
+  });
+  win.setResizable(false);
+}
+
+function setPanelState(open) {
+  if (!win) return { open: false, side: panelSide };
+  const wantOpen = !!open;
+  if (wantOpen === panelOpen) return { open: panelOpen, side: panelSide };
+  const current = win.getBounds();
+  if (wantOpen) {
+    const workArea = screen.getDisplayMatching(current).workArea;
+    const expanded = computeExpandedBounds({
+      x: current.x, y: current.y, collapsedWidth: WIDTH, height: HEIGHT, panelWidth: PANEL_WIDTH, workArea,
+    });
+    panelOpen = true;
+    panelSide = expanded.side;
+    applyBounds(expanded);
+    win.setFocusable(true);
+    win.setIgnoreMouseEvents(false, { forward: true });
+    win.focus();
+  } else {
+    const collapsed = computeCollapsedBounds({
+      x: current.x, y: current.y, collapsedWidth: WIDTH, height: HEIGHT, panelWidth: PANEL_WIDTH, side: panelSide,
+    });
+    panelOpen = false;
+    if (win.isFocused()) win.blur();
+    win.setFocusable(false);
+    applyBounds(collapsed);
+    win.setIgnoreMouseEvents(true, { forward: true });
+  }
+  return { open: panelOpen, side: panelSide };
 }
 
 function trayIcon() {
@@ -62,6 +127,16 @@ function trayIcon() {
 
 function buildTrayMenu() {
   tray.setContextMenu(Menu.buildFromTemplate([
+    {
+      label: 'Show running tasks',
+      type: 'checkbox',
+      checked: overlayMode === 'tasks',
+      click: (item) => {
+        const next = item.checked ? 'tasks' : 'character';
+        saveOverlayMode(next);
+        win?.webContents.send('overlay:mode', next);
+      },
+    },
     { label: 'Mute voice', type: 'checkbox', checked: muted, click: (item) => { muted = item.checked; win.webContents.send('overlay:mute', muted); } },
     { label: win.isVisible() ? 'Hide' : 'Show', click: () => { win.isVisible() ? win.hide() : win.showInactive(); buildTrayMenu(); } },
     { type: 'separator' },
@@ -70,6 +145,7 @@ function buildTrayMenu() {
 }
 
 function createWindow() {
+  overlayMode = loadOverlayMode();
   win = new BrowserWindow({
     ...initialPosition(), width: WIDTH, height: HEIGHT,
     transparent: true, frame: false, resizable: false, skipTaskbar: true, focusable: false,
@@ -83,7 +159,14 @@ function createWindow() {
   win.setIgnoreMouseEvents(true, { forward: true });
 
   const origin = new URL(OVERLAY_URL).origin;
-  win.webContents.on('will-navigate', (event, url) => { if (new URL(url).origin !== origin) event.preventDefault(); });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (new URL(url).origin !== origin) {
+      event.preventDefault();
+      return;
+    }
+    if (panelOpen) setPanelState(false);
+    paseoBridge?.unsubscribeMessages();
+  });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('did-fail-load', (_e, _code, _desc, _url, isMainFrame) => {
     if (isMainFrame) setTimeout(() => win.loadURL(startUrl()), 3000); // voice server not up yet
@@ -109,10 +192,15 @@ ipcMain.on('overlay:character', (_e, id) => {
   if (CHARACTER_ID.test(id)) fs.writeFileSync(characterFile(), JSON.stringify({ id }));
 });
 ipcMain.handle('overlay:get-mute', () => muted);
+ipcMain.handle('overlay:get-mode', () => overlayMode);
+ipcMain.on('overlay:set-mode', (_e, mode) => saveOverlayMode(String(mode)));
+ipcMain.handle('overlay:panel-open', (_e, open) => setPanelState(open));
 ipcMain.on('overlay:interactive', (_e, on) => {
+  if (!win) return;
   win.setIgnoreMouseEvents(!on, { forward: true });
 });
 ipcMain.on('overlay:drag-start', () => {
+  if (!win) return;
   const cursor = screen.getCursorScreenPoint(), [wx, wy] = win.getPosition();
   const offset = { x: cursor.x - wx, y: cursor.y - wy };
   clearInterval(dragTimer);
@@ -127,14 +215,28 @@ ipcMain.on('overlay:drag-end', () => {
   savePosition();
 });
 
+ipcMain.handle('overlay:list-sessions', () => paseoBridge ? paseoBridge.listSessions() : { ok: false, connected: false, sessions: [] });
+ipcMain.handle('overlay:get-messages', (_e, agentId) => paseoBridge ? paseoBridge.getMessages(String(agentId)) : { ok: false, messages: [] });
+ipcMain.handle('overlay:send-message', (_e, agentId, text) => paseoBridge ? paseoBridge.sendMessage(String(agentId), String(text)) : { ok: false, error: 'Bridge unavailable' });
+ipcMain.handle('overlay:subscribe-session', (_e, agentId) => paseoBridge ? paseoBridge.subscribeMessages(String(agentId)) : { ok: false });
+ipcMain.on('overlay:unsubscribe-session', () => paseoBridge?.unsubscribeMessages());
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.whenReady().then(() => {
+    const paseoCfg = readPaseoConfig(PASEO_HOME);
+    paseoBridge = createPaseoSessionBridge({
+      ...paseoCfg,
+      onEvent: (payload) => {
+        if (win && !win.isDestroyed()) win.webContents.send('overlay:session-event', payload);
+      },
+    });
     createWindow();
     tray = new Tray(trayIcon());
     tray.setToolTip('Dream Journey');
     buildTrayMenu();
   });
+  app.on('before-quit', () => { paseoBridge?.dispose(); });
   app.on('window-all-closed', () => app.quit());
 }

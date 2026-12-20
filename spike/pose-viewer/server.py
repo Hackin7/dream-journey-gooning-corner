@@ -10,10 +10,11 @@ import socket
 import sys
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from notify_hub import NotifyHub, validate_notification  # noqa: E402
+from session_store import SESSION_ID_RE, SessionStore  # noqa: E402
 from voice_lines import (LINES, LINE_NAME_RE, PREFERRED_STYLE, SAMPLING, available_lines,  # noqa: E402
                          line_path, record_line, stale_lines)
 from voice_dataset import dataset_root, records, save_labels, style_references, reference_for
@@ -26,6 +27,7 @@ ENGINE = None
 ACTIVE_MODEL = 'original'
 WORK = None
 HUB = NotifyHub()
+SESSIONS = SessionStore()
 
 
 class LocalHTTPServer(ThreadingHTTPServer):
@@ -197,6 +199,18 @@ class Handler(SimpleHTTPRequestHandler):
             super().do_GET()
         elif path == '/api/events':
             self.stream_events()
+        elif path == '/api/sessions':
+            self.respond(200, {'ok': True, 'sessions': SESSIONS.list_sessions()})
+        elif path.startswith('/api/sessions/') and path.endswith('/messages'):
+            agent_id = unquote(path[len('/api/sessions/'):-len('/messages')])
+            if not SESSION_ID_RE.match(agent_id):
+                self.respond(400, {'error': 'Bad session id'})
+                return
+            session, messages = SESSIONS.get_messages(agent_id)
+            if session is None:
+                self.respond(404, {'error': 'Unknown session'})
+            else:
+                self.respond(200, {'ok': True, 'agent': session, 'messages': messages})
         elif path == '/api/lines':
             self.respond(200, {'lines': available_lines(WORK)})
         elif path.startswith('/api/lines/'):
@@ -239,8 +253,39 @@ class Handler(SimpleHTTPRequestHandler):
         except ValueError:
             self.respond(400, {'error': 'Invalid notification'})
             return
+        SESSIONS.record_notification(notification)
         HUB.publish(notification)
         self.respond(200, {'ok': True})
+
+    def accept_session(self):
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 8192 or self.headers.get_content_type() != 'application/json':
+                raise ValueError('Expected a small JSON request')
+            saved = SESSIONS.upsert_session(json.loads(self.rfile.read(length)))
+        except (ValueError, TypeError) as error:
+            self.respond(400, {'error': str(error)})
+            return
+        HUB.publish({'kind': 'sessions_changed', 'agentId': saved['id']})
+        self.respond(200, {'ok': True, 'session': saved})
+
+    def accept_session_message(self, agent_id):
+        if not SESSION_ID_RE.match(agent_id):
+            self.respond(400, {'error': 'Bad session id'})
+            return
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 16384 or self.headers.get_content_type() != 'application/json':
+                raise ValueError('Expected a JSON message request')
+            msg = SESSIONS.append_message(agent_id, json.loads(self.rfile.read(length)))
+        except (ValueError, TypeError) as error:
+            self.respond(400, {'error': str(error)})
+            return
+        if msg is None:
+            self.respond(404, {'error': 'Unknown session'})
+            return
+        HUB.publish({'kind': 'session_message', 'agentId': agent_id, 'message': msg})
+        self.respond(200, {'ok': True, 'message': msg})
 
     def do_POST(self):
         if not self.trusted():
@@ -255,10 +300,18 @@ class Handler(SimpleHTTPRequestHandler):
             except (ValueError, TypeError) as error:
                 self.respond(400, {'error': str(error)})
             return
-        if self.path == '/api/notify':
+        path = urlsplit(self.path).path
+        if path == '/api/notify':
             self.accept_notify()
             return
-        if self.path != '/api/tts':
+        if path == '/api/sessions':
+            self.accept_session()
+            return
+        if path.startswith('/api/sessions/') and path.endswith('/messages'):
+            agent_id = unquote(path[len('/api/sessions/'):-len('/messages')])
+            self.accept_session_message(agent_id)
+            return
+        if path != '/api/tts':
             self.respond(404, {'error': 'Unknown endpoint'})
             return
         try:

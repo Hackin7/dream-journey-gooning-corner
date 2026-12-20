@@ -4,6 +4,13 @@
   "private": true,
   "description": "Desktop overlay window for Dream Journey (hosts spike/pose-viewer/?overlay=1)",
   "main": "main.js",
-  "scripts": { "start": "electron ." },
-  "devDependencies": { "electron": "45.8.2" }
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  },
+  "dependencies": {
+    "@getpaseo/client": "^0.22.1"
+  }
 }

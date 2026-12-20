@@ -1,6 +1,10 @@
-// Desktop-pet overlay: reacts to Paseo notifications streamed by server.py.
+// Desktop-pet overlay: reacts to Paseo notifications streamed by server.py,
+// and lets the user click the character (or switch to a compact 2-3 running tasks card)
+// to view active sessions, read chat history, and send messages.
 import { createNotifyQueue, pickLine, bubbleLines } from './notify-queue.js';
 import { cycleCharacter, resolveCharacter, characterUrl } from './characters.js';
+import { isClickGesture } from './session-panel-logic.js';
+import { createSessionUI } from './session-panel.js';
 
 const BUBBLE_MS = 15000;
 const MAX_ROWS = 5; // matches bubbleLines() in notify-queue.js
@@ -26,14 +30,27 @@ export async function loadCharacters(renderer = 'mmd') {
 export function startOverlay(api, characters = null) {
   const bridge = window.overlayBridge; // provided by overlay-app/preload.js; absent in a normal browser
   const bubble = document.getElementById('bubble');
+  const nav = document.getElementById('charNav');
   const queue = createNotifyQueue();
   let current = null, dismiss = null, muted = false;
+
+  // Click-through everywhere except her body, the bubble, and interactive overlay UI (Electron only).
+  let interactive = false, dragging = false, pointerDown = null, dragTarget = null, lastCheck = 0;
+  const setInteractive = (on) => { if (on !== interactive) { interactive = on; bridge?.setInteractive(on); } };
+
+  const sessionUI = createSessionUI({
+    bridge,
+    onPanelStateChange: (open) => {
+      if (open) setInteractive(true);
+    },
+  });
 
   function hideBubble() { bubble.hidden = true; dismiss?.(); }
 
   new EventSource('/api/events').onmessage = (e) => {
     let n;
     try { n = JSON.parse(e.data); } catch { return; }
+    if (sessionUI.handleServerEvent(n)) return;
     if (n.kind === 'resolved' && current?.items.every((i) => i.kind === 'permission' && i.agentId === n.agentId)) hideBubble();
     queue.push(n);
     pump();
@@ -63,15 +80,19 @@ export function startOverlay(api, characters = null) {
     api.setActive(true);
     try {
       api.setFace(reaction.face);
-      // Each row opens its own session in Paseo; a trailing "+N more" row just dismisses.
+      // Each row opens its own session in Paseo (or in the overlay chat if outside Electron);
+      // a trailing "+N more" row just dismisses.
       bubble.replaceChildren(...bubbleLines(reaction.items).map((text, i) => {
         const row = document.createElement('div');
         row.textContent = text;
         const item = reaction.items[i];
         if (item && i < MAX_ROWS) {
           row.className = 'open';
-          row.title = 'Open in Paseo';
-          row.addEventListener('click', () => bridge?.openAgent?.(item.agentId));
+          row.title = bridge?.openAgent ? 'Open in Paseo' : 'Open session chat';
+          row.addEventListener('click', () => {
+            if (bridge?.openAgent) bridge.openAgent(item.agentId);
+            else sessionUI.openPanel(item.agentId);
+          });
         }
         return row;
       }));
@@ -87,28 +108,62 @@ export function startOverlay(api, characters = null) {
     }
   }
 
-  // Click-through everywhere except her body and the bubble (Electron only).
-  let interactive = false, dragging = false, lastCheck = 0;
-  const setInteractive = (on) => { if (on !== interactive) { interactive = on; bridge?.setInteractive(on); } };
+  function isOverInteractiveUi(target) {
+    if (!target || typeof target.closest !== 'function') return false;
+    return (!bubble.hidden && bubble.contains(target)) ||
+      (!nav.hidden && nav.contains(target)) ||
+      !!target.closest('[data-overlay-interactive]');
+  }
+
   addEventListener('mousemove', (e) => {
+    if (pointerDown && !dragging && !isClickGesture(pointerDown, e)) {
+      dragging = true;
+      bridge?.dragStart();
+    }
     if (dragging || performance.now() - lastCheck < 50) return;
     lastCheck = performance.now();
-    const overUi = (!bubble.hidden && bubble.contains(e.target)) || (!nav.hidden && nav.contains(e.target)) ||
-      !!e.target.closest('[data-overlay-interactive]');
-    setInteractive(overUi || api.isOverHer(e.clientX, e.clientY));
+    const overUi = isOverInteractiveUi(e.target);
+    const overCharacter = sessionUI.getMode() === 'character' && api.isOverHer(e.clientX, e.clientY);
+    setInteractive(overUi || overCharacter);
   });
   document.addEventListener('mouseleave', () => { if (!dragging) setInteractive(false); });
+
   addEventListener('mousedown', (e) => {
-    if (e.button !== 0 || !interactive || bubble.contains(e.target) || nav.contains(e.target) ||
-        e.target.closest('[data-overlay-interactive]')) return;
-    dragging = true;
-    bridge?.dragStart();
+    if (e.button !== 0) return;
+    const dragHandle = e.target?.closest?.('[data-overlay-drag]');
+    if (dragHandle && !e.target.closest('button, a, input, textarea')) {
+      pointerDown = { screenX: e.screenX, screenY: e.screenY, clientX: e.clientX, clientY: e.clientY };
+      dragTarget = 'handle';
+      dragging = false;
+      return;
+    }
+    if (isOverInteractiveUi(e.target)) return;
+    if (sessionUI.getMode() !== 'character') return;
+    const overCharacter = interactive || api.isOverHer(e.clientX, e.clientY);
+    if (!overCharacter) return;
+    pointerDown = { screenX: e.screenX, screenY: e.screenY, clientX: e.clientX, clientY: e.clientY };
+    dragTarget = 'character';
+    dragging = false;
   });
-  addEventListener('mouseup', () => { if (dragging) { dragging = false; bridge?.dragEnd(); } });
+
+  addEventListener('mouseup', (e) => {
+    if (!pointerDown) return;
+    const wasDragging = dragging;
+    const down = pointerDown;
+    const target = dragTarget;
+    pointerDown = null;
+    dragTarget = null;
+    dragging = false;
+    if (wasDragging) {
+      bridge?.dragEnd();
+    } else if (target === 'character' && isClickGesture(down, e)) {
+      sessionUI.togglePanel();
+    }
+  });
+
   bubble.addEventListener('click', hideBubble);
 
   // ◀ ▶ character switcher, shown while the pointer is over the overlay.
-  const nav = document.getElementById('charNav');
   if (characters && characters.list.length > 1) {
     const go = (step) => { location.href = characterUrl(cycleCharacter(characters.list, characters.current.id, step)); };
     for (const [id, step] of [['prevChar', -1], ['nextChar', 1]]) {

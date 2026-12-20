@@ -11,3 +11,118 @@ body.overlay #charNav:not([hidden]) { display: block; }
 #prevChar { left: 6px; } #nextChar { right: 6px; }
 body.hovering #charNav button, #charNav button:focus-visible { opacity: 1; }
 #charNav button:hover { background: #f1e4fb; }
+
+/* Mode toggle pill (Character <-> Compact Tasks) */
+#modeToggle { display: none; position: fixed; z-index: 4; right: 10px; bottom: 10px; padding: 5px 11px;
+  border-radius: 999px; border: 1.5px solid #c9a7e6; background: rgba(255, 250, 255, 0.92); color: #4e3468;
+  font: 600 12px/1.2 system-ui, "Segoe UI", sans-serif; cursor: pointer; opacity: 0; transition: opacity 0.15s, background 0.15s;
+  box-shadow: 0 2px 8px rgba(24, 14, 38, 0.22); }
+body.overlay #modeToggle:not([hidden]) { display: inline-flex; align-items: center; gap: 4px; }
+body.hovering #modeToggle, #modeToggle:focus-visible { opacity: 1; }
+#modeToggle:hover { background: #f1e4fb; }
+
+/* Compact Tasks mode hides character & character switcher */
+body.overlay.mode-tasks #view,
+body.overlay.mode-tasks #charNav { display: none !important; }
+
+/* Expanded Electron window (700x480) keeps the character anchored at 360px on the right (or left) */
+@media (max-width: 760px) {
+  body.overlay.panel-open:not(.mode-tasks) #view { left: auto; right: 0; width: 360px; }
+  body.overlay.panel-open:not(.mode-tasks) #bubble { left: auto; right: 10px; width: 340px; }
+  body.overlay.panel-open:not(.mode-tasks) #prevChar { left: auto; right: 320px; }
+
+  body.overlay.panel-open.panel-right:not(.mode-tasks) #view { left: 0; right: auto; width: 360px; }
+  body.overlay.panel-open.panel-right:not(.mode-tasks) #bubble { left: 10px; right: auto; width: 340px; }
+  body.overlay.panel-open.panel-right:not(.mode-tasks) #prevChar { left: 6px; right: auto; }
+  body.overlay.panel-open.panel-right:not(.mode-tasks) #nextChar { left: 320px; right: auto; }
+}
+
+/* Session List & Chat Overlay Panel */
+#sessionPanel { display: none; position: fixed; z-index: 6; top: 8px; bottom: 8px; left: 8px; width: 328px;
+  flex-direction: column; border-radius: 16px; border: 1.5px solid rgba(201, 167, 230, 0.9);
+  background: rgba(29, 22, 38, 0.94); color: #f3ecfa; font: 13px/1.45 system-ui, "Segoe UI", sans-serif;
+  box-shadow: 0 10px 28px rgba(10, 6, 18, 0.45); overflow: hidden; backdrop-filter: blur(10px); }
+body.overlay #sessionPanel:not([hidden]) { display: flex; }
+body.overlay.panel-open.panel-right #sessionPanel { left: auto; right: 8px; }
+body.overlay.mode-tasks #sessionPanel { left: auto; right: 8px; width: 340px; }
+@media (max-width: 520px) {
+  #sessionPanel, body.overlay.mode-tasks #sessionPanel { left: 8px; right: 8px; width: auto; }
+}
+
+.sp-header { display: flex; align-items: center; gap: 8px; padding: 10px 10px 9px 12px;
+  background: rgba(45, 34, 60, 0.95); border-bottom: 1px solid rgba(201, 167, 230, 0.25); flex: none; }
+.sp-title-wrap { flex: 1 1 auto; min-width: 0; }
+.sp-title { font-weight: 600; font-size: 13.5px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-subtitle { font-size: 11px; color: #bfa8d6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.sp-icon-btn { width: 26px; height: 26px; padding: 0; border-radius: 8px; border: 1px solid rgba(201, 167, 230, 0.28);
+  background: rgba(255, 255, 255, 0.06); color: #ebdcf9; font-size: 14px; line-height: 1; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; }
+.sp-icon-btn[hidden] { display: none; }
+.sp-icon-btn:hover { background: rgba(201, 167, 230, 0.22); }
+
+.sp-list { flex: 1 1 auto; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.sp-list[hidden] { display: none; }
+.sp-row, .ct-row { width: 100%; display: flex; align-items: flex-start; gap: 9px; padding: 9px 10px;
+  border-radius: 11px; border: 1px solid rgba(201, 167, 230, 0.18); background: rgba(255, 255, 255, 0.05);
+  color: #f3ecfa; text-align: left; cursor: pointer; font: inherit; transition: background 0.12s, border-color 0.12s; }
+.sp-row:hover, .ct-row:hover { background: rgba(201, 167, 230, 0.18); border-color: rgba(201, 167, 230, 0.5); }
+.sp-row-info { flex: 1 1 auto; min-width: 0; }
+.sp-row-title { font-weight: 600; font-size: 12.5px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-row-sub { font-size: 11px; color: #bfa8d6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+
+.sp-dot { width: 9px; height: 9px; border-radius: 50%; margin-top: 4px; flex: none; background: #8e7fa3; }
+.sp-dot.tone-running { background: #6ee7b7; box-shadow: 0 0 8px rgba(110, 231, 183, 0.7); }
+.sp-dot.tone-permission { background: #fbbf24; box-shadow: 0 0 8px rgba(251, 191, 36, 0.75); }
+.sp-dot.tone-error { background: #f87171; }
+.sp-dot.tone-finished { background: #c4b5fd; }
+
+.sp-empty, .ct-empty { padding: 18px 12px; text-align: center; color: #b7a1ce; font-size: 12px; }
+
+/* Chat View */
+.sp-chat-wrap { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.sp-chat-wrap[hidden] { display: none; }
+.sp-chat-log { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.sp-msg { display: flex; flex-direction: column; max-width: 88%; }
+.sp-msg.role-user { align-self: flex-end; }
+.sp-msg.role-assistant, .sp-msg.role-tool, .sp-msg.role-error, .sp-msg.role-system { align-self: flex-start; }
+.sp-msg-body { padding: 7px 10px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.42; }
+.sp-msg.role-user .sp-msg-body { background: #7c52a8; color: #fff; border-bottom-right-radius: 4px; }
+.sp-msg.role-user.is-optimistic .sp-msg-body { opacity: 0.72; }
+.sp-msg.role-assistant .sp-msg-body { background: rgba(255, 255, 255, 0.09); color: #f6f0fc; border-bottom-left-radius: 4px; }
+.sp-msg.role-tool .sp-msg-body { background: rgba(201, 167, 230, 0.12); color: #d5bee8; font-size: 11px; padding: 4px 8px; border-radius: 8px; font-family: ui-monospace, Consolas, monospace; }
+.sp-msg.role-error .sp-msg-body { background: rgba(248, 113, 113, 0.18); color: #fecaca; border: 1px solid rgba(248, 113, 113, 0.4); }
+.sp-msg.role-system .sp-msg-body { background: rgba(255, 255, 255, 0.05); color: #bfa8d6; font-size: 11.5px; }
+
+.sp-chat-error { padding: 6px 10px; background: rgba(248, 113, 113, 0.2); color: #fecaca; font-size: 11.5px; border-top: 1px solid rgba(248, 113, 113, 0.35); }
+.sp-chat-error[hidden] { display: none; }
+
+.sp-composer { display: flex; align-items: flex-end; gap: 6px; padding: 8px;
+  background: rgba(45, 34, 60, 0.95); border-top: 1px solid rgba(201, 167, 230, 0.25); flex: none; }
+.sp-input { flex: 1 1 auto; min-height: 32px; max-height: 96px; resize: none; padding: 6px 9px;
+  border-radius: 10px; border: 1px solid rgba(201, 167, 230, 0.35); background: rgba(20, 15, 28, 0.9);
+  color: #fff; font: 12.5px/1.35 system-ui, "Segoe UI", sans-serif; outline: none; }
+.sp-input:focus { border-color: #c9a7e6; }
+.sp-send { padding: 7px 12px; border-radius: 10px; border: none; background: #9c6fd1; color: #fff;
+  font: 600 12px/1 system-ui, "Segoe UI", sans-serif; cursor: pointer; flex: none; height: 32px; }
+.sp-send:hover:not(:disabled) { background: #ad82df; }
+.sp-send:disabled { opacity: 0.5; cursor: default; }
+
+/* Compact Running Tasks Card (bottom-right alternative to character) */
+#compactTasks { display: none; position: fixed; z-index: 5; right: 10px; bottom: 10px; width: 320px; max-width: calc(100vw - 20px);
+  flex-direction: column; border-radius: 16px; border: 1.5px solid rgba(201, 167, 230, 0.9);
+  background: rgba(29, 22, 38, 0.94); color: #f3ecfa; font: 13px/1.4 system-ui, "Segoe UI", sans-serif;
+  box-shadow: 0 8px 24px rgba(10, 6, 18, 0.42); overflow: hidden; backdrop-filter: blur(10px); }
+body.overlay #compactTasks:not([hidden]) { display: flex; }
+.ct-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px 8px 12px;
+  background: rgba(45, 34, 60, 0.95); border-bottom: 1px solid rgba(201, 167, 230, 0.22); cursor: grab; user-select: none; }
+.ct-header:active { cursor: grabbing; }
+.ct-title { font-weight: 600; font-size: 12.5px; color: #fff; }
+.ct-switch-btn { padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(201, 167, 230, 0.4);
+  background: rgba(255, 255, 255, 0.08); color: #f3ecfa; font: 600 11px/1.3 system-ui, "Segoe UI", sans-serif; cursor: pointer; }
+.ct-switch-btn:hover { background: rgba(201, 167, 230, 0.26); }
+.ct-list { padding: 7px; display: flex; flex-direction: column; gap: 5px; }
+.ct-row { padding: 7px 9px; }
+.ct-more { width: 100%; padding: 7px 10px; border: none; border-top: 1px solid rgba(201, 167, 230, 0.2);
+  background: rgba(255, 255, 255, 0.04); color: #d5bee8; font: 600 11.5px/1.2 system-ui, "Segoe UI", sans-serif; cursor: pointer; }
+.ct-more:hover { background: rgba(201, 167, 230, 0.16); color: #fff; }

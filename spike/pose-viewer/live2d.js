@@ -35,13 +35,14 @@ try {
     },
   }, characters);
 
+  const view = document.getElementById('view');
   if (!window.PIXI?.live2d || !window.Live2DCubismCore) throw new Error('Live2D runtime is unavailable');
   app = new PIXI.Application({
-    resizeTo: window, backgroundAlpha: 0, antialias: true,
+    resizeTo: view, backgroundAlpha: 0, antialias: true,
     resolution: Math.min(devicePixelRatio || 1, 2), autoDensity: true,
     preserveDrawingBuffer: true,
   });
-  document.getElementById('view').append(app.view);
+  view.append(app.view);
   const url = new URL(character.model, location.href).href;
   const source = await readJSON(url);
   faces = Object.fromEntries(await Promise.all(Object.entries(character.faces).map(async ([name, group]) => {
@@ -93,14 +94,16 @@ try {
       }
       bounds = { left, top, width: right - left, height: bottom - top };
     }
-    const headroom = Math.min(80, innerHeight * 0.17);
-    const scale = Math.min((innerWidth - 64) / bounds.width, (innerHeight - headroom - 8) / bounds.height);
+    const w = view.clientWidth || innerWidth, h = view.clientHeight || innerHeight;
+    const headroom = Math.min(80, h * 0.17);
+    const scale = Math.min((w - 64) / bounds.width, (h - headroom - 8) / bounds.height);
     model.scale.set(scale);
-    model.position.set((innerWidth - bounds.width * scale) / 2 - bounds.left * scale,
-      innerHeight - 8 - (bounds.top + bounds.height) * scale);
+    model.position.set((w - bounds.width * scale) / 2 - bounds.left * scale,
+      h - 8 - (bounds.top + bounds.height) * scale);
   }
   fit();
   addEventListener('resize', fit);
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { app.resize(); fit(); }).observe(view);
   app.ticker.maxFPS = 30;
   app.ticker.add(() => {
     app.ticker.maxFPS = active || audio.isActive() ? 30 : 15;
