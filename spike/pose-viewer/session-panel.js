@@ -159,7 +159,7 @@ export function createSessionUI({ bridge, onPanelStateChange = () => {} } = {}) 
   composer.append(input, sendBtn);
 
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       composer.requestSubmit();
     }
