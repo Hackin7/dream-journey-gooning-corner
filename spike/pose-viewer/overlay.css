@@ -38,7 +38,7 @@ body.overlay.mode-tasks #charNav { display: none !important; }
 }
 
 /* Session List & Chat Overlay Panel */
-#sessionPanel { display: none; position: fixed; z-index: 6; top: 8px; bottom: 8px; left: 8px; width: 328px;
+#sessionPanel { display: none; position: fixed; z-index: 6; top: 8px; bottom: 8px; left: 8px; width: min(328px, calc(100vw - 372px));
   flex-direction: column; border-radius: 16px; border: 1.5px solid rgba(201, 167, 230, 0.9);
   background: rgba(29, 22, 38, 0.94); color: #f3ecfa; font: 13px/1.45 system-ui, "Segoe UI", sans-serif;
   box-shadow: 0 10px 28px rgba(10, 6, 18, 0.45); overflow: hidden; backdrop-filter: blur(10px); }
