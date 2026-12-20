@@ -214,8 +214,11 @@ function createPaseoSessionBridge({ url = DEFAULT_PASEO_URL, password, onEvent =
           if (msg) onEvent({ type: 'message', agentId, message: msg });
         } else if (inner.type === 'replacement' || inner.type === 'rewind' || inner.type === 'subscription_restored') {
           onEvent({ type: 'timeline_reset', agentId });
-        } else if (inner.type === 'turn_started' || inner.type === 'turn_completed' || inner.type === 'turn_failed' || inner.type === 'turn_canceled') {
+        } else if (inner.type === 'turn_started') {
           onEvent({ type: 'sessions_changed', agentId });
+        } else if (inner.type === 'turn_completed' || inner.type === 'turn_failed' || inner.type === 'turn_canceled') {
+          onEvent({ type: 'sessions_changed', agentId });
+          onEvent({ type: 'timeline_reset', agentId });
         }
       });
       if (timelineSub?.ready) await timelineSub.ready.catch(() => {});

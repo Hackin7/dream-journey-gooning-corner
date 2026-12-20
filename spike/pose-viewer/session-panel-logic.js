@@ -53,7 +53,17 @@ export function mergeMessage(messages, incoming) {
   if (incoming.id) {
     const idx = list.findIndex((m) => m.id === incoming.id);
     if (idx >= 0) {
-      list[idx] = { ...list[idx], ...incoming };
+      const prev = list[idx];
+      let nextText = incoming.text;
+      if (prev.role === 'assistant' && incoming.role === 'assistant' &&
+          typeof prev.text === 'string' && typeof incoming.text === 'string') {
+        if (incoming.seq != null && prev.seq != null && incoming.seq === prev.seq) {
+          nextText = prev.text;
+        } else if (!incoming.text.startsWith(prev.text)) {
+          nextText = prev.text + incoming.text;
+        }
+      }
+      list[idx] = { ...prev, ...incoming, text: nextText };
       return list;
     }
   }
