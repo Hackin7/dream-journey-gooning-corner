@@ -153,7 +153,7 @@
  /* ?overlay=1 desktop-pet mode: only her and the speech bubble, on a transparent window */
  html:has(body.overlay) { background: transparent; }
  body.overlay { display: block; background: transparent; }
- body.overlay > :not(#view):not(#bubble):not(#charNav) { display: none !important; }
+ body.overlay > :not(#view):not(#bubble):not(#charNav):not(#petOverlay) { display: none !important; }
  body.overlay #view { position: fixed; inset: 0; }
  body.overlay #status, body.overlay #help { display: none; }
 </style>
