@@ -161,8 +161,8 @@ export function startOverlay(api, characters = null) {
       if (!petMode || petPointerId !== e.pointerId || !petLast) return;
       const dx = e.clientX - petLast[0], dy = e.clientY - petLast[1];
       const dist = Math.hypot(dx, dy);
-      petLast = [e.clientX, e.clientY];
       if (dist > 1) {
+        petLast = [e.clientX, e.clientY];
         api.onPet({ type: 'move', x: e.clientX, y: e.clientY, dx, dy, dist });
         const nowMs = performance.now();
         if (nowMs - petLastHeart > 180) {
