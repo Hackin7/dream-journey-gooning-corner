@@ -176,6 +176,7 @@ export function startOverlay(api, characters = null) {
       petPointerId = null; petLast = null;
       document.body.classList.remove('pet-active');
       api.onPet({ type: 'end' });
+      setInteractive(isOverOverlayUi(e.target) || api.isOverHer(e.clientX, e.clientY));
     };
     addEventListener('pointerup', endPet);
     addEventListener('pointercancel', endPet);
