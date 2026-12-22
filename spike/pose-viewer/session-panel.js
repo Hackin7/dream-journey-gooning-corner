@@ -62,7 +62,7 @@ function createTransport(bridge) {
   };
 }
 
-export function createSessionUI({ bridge, onPanelStateChange = () => {} } = {}) {
+export function createSessionUI({ bridge, onPanelStateChange = () => {}, onMinimize = null } = {}) {
   const transport = createTransport(bridge);
 
   let mode = localStorage.getItem(SAVED_MODE) === 'tasks' ? 'tasks' : 'character';
@@ -390,7 +390,15 @@ export function createSessionUI({ bridge, onPanelStateChange = () => {} } = {}) 
     return row;
   }
 
+  // Session updates arrive ~once a second while agents work. Rebuilding identical rows would
+  // replace the row under a press, and the browser then fires no click: skip no-op renders.
+  const rowKey = (s) => [s.id, s.title, s.project, statusMeta(s).label, formatRelativeTime(s.updatedAt)];
+  let lastListKey = '', lastCompactKey = '';
+
   function renderList() {
+    const key = JSON.stringify([loadingList, connected, listError, sessions.map(rowKey)]);
+    if (key === lastListKey && listBody.childElementCount) return;
+    lastListKey = key;
     listBody.replaceChildren();
     if (loadingList) {
       listBody.append(el('div', 'sp-empty', 'Loading sessions…'));
@@ -431,6 +439,9 @@ export function createSessionUI({ bridge, onPanelStateChange = () => {} } = {}) 
 
   function renderCompact() {
     const picked = pickCompactTasks(sessions, 3);
+    const key = JSON.stringify([connected, picked.runningCount, picked.remaining, picked.items.map(rowKey)]);
+    if (key === lastCompactKey && compact.childElementCount) return;
+    lastCompactKey = key;
     compact.replaceChildren();
 
     const bar = el('div', 'ct-header');
@@ -445,6 +456,17 @@ export function createSessionUI({ bridge, onPanelStateChange = () => {} } = {}) 
       setMode('character');
     });
     btns.append(toChar);
+    if (onMinimize) {
+      const minBtn = el('button', 'ct-min-btn', '−');
+      minBtn.type = 'button';
+      minBtn.title = 'Minimise (click the tray icon to bring it back)';
+      minBtn.setAttribute('aria-label', 'Minimise overlay');
+      minBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onMinimize();
+      });
+      btns.append(minBtn);
+    }
     bar.append(label, btns);
 
     const body = el('div', 'ct-list');

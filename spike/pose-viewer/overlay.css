@@ -12,6 +12,18 @@ body.overlay #charNav:not([hidden]) { display: block; }
 body.hovering #charNav button, #charNav button:focus-visible { opacity: 1; }
 #charNav button:hover { background: #f1e4fb; }
 
+/* Minimise button (Character mode): bottom-left, in the row with Pet (centre) and Tasks (right). */
+#minimizeOverlay { display: none; position: fixed; z-index: 4; left: 10px; bottom: 10px; width: 30px; height: 26px; padding: 0;
+  border-radius: 999px; border: 1.5px solid #c9a7e6; background: rgba(255, 250, 255, 0.92); color: #4e3468;
+  font: 700 16px/1 system-ui, "Segoe UI", sans-serif; cursor: pointer; opacity: 0; transition: opacity 0.15s, background 0.15s;
+  box-shadow: 0 2px 8px rgba(24, 14, 38, 0.22); }
+body.overlay #minimizeOverlay { display: block; }
+body.hovering #minimizeOverlay, #minimizeOverlay:focus-visible { opacity: 1; }
+#minimizeOverlay:hover { background: #f1e4fb; }
+body.overlay.mode-tasks #minimizeOverlay { display: none; }
+/* Panel on the left: keep it at the left edge of her 360px area, not over the panel. */
+body.overlay.panel-open:not(.panel-right) #minimizeOverlay { left: auto; right: 320px; }
+
 /* Mode toggle pill (Character <-> Compact Tasks) */
 #modeToggle { display: none; position: fixed; z-index: 4; right: 10px; bottom: 10px; padding: 5px 11px;
   border-radius: 999px; border: 1.5px solid #c9a7e6; background: rgba(255, 250, 255, 0.92); color: #4e3468;
@@ -124,6 +136,10 @@ body.overlay #compactTasks:not([hidden]) { display: flex; }
 .ct-switch-btn { padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(201, 167, 230, 0.4);
   background: rgba(255, 255, 255, 0.08); color: #f3ecfa; font: 600 11px/1.3 system-ui, "Segoe UI", sans-serif; cursor: pointer; }
 .ct-switch-btn:hover { background: rgba(201, 167, 230, 0.26); }
+.ct-actions { display: flex; align-items: center; gap: 6px; }
+.ct-min-btn { width: 24px; height: 22px; padding: 0; border-radius: 999px; border: 1px solid rgba(201, 167, 230, 0.4);
+  background: rgba(255, 255, 255, 0.08); color: #f3ecfa; font: 700 14px/1 system-ui, "Segoe UI", sans-serif; cursor: pointer; }
+.ct-min-btn:hover { background: rgba(201, 167, 230, 0.26); }
 .ct-list { padding: 7px; display: flex; flex-direction: column; gap: 5px; }
 .ct-row { padding: 7px 9px; }
 .ct-more { width: 100%; padding: 7px 10px; border: none; border-top: 1px solid rgba(201, 167, 230, 0.2);

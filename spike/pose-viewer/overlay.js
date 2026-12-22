@@ -37,13 +37,44 @@ export function startOverlay(api, characters = null) {
   // Click-through everywhere except her body, the bubble, and interactive overlay UI (Electron only).
   let interactive = false, dragging = false, pointerDown = null, dragTarget = null, lastCheck = 0;
   const setInteractive = (on) => { if (on !== interactive) { interactive = on; bridge?.setInteractive(on); } };
+  // Main makes the window click-through by itself when the panel closes or it's minimised;
+  // mirror that here, or hovering her afterwards is a no-op and the overlay seems frozen.
+  const syncClickThrough = () => { interactive = false; lastCheck = 0; };
+
+  function minimize() {
+    if (!bridge?.minimize) return;
+    sessionUI.closePanel();
+    syncClickThrough();
+    bridge.minimize();
+  }
 
   const sessionUI = createSessionUI({
     bridge,
     onPanelStateChange: (open) => {
       if (open) setInteractive(true);
+      else syncClickThrough();
     },
+    onMinimize: bridge?.minimize ? minimize : null,
   });
+
+  // Hidden/shown from the tray as well: main leaves it click-through either way.
+  bridge?.onVisibility?.(() => {
+    syncClickThrough();
+    pointerDown = null; dragTarget = null; dragging = false;
+  });
+
+  // "−" in Character mode (Tasks mode has its own in the card header). Restore from the tray icon.
+  if (bridge?.minimize) {
+    const minBtn = document.createElement('button');
+    minBtn.id = 'minimizeOverlay';
+    minBtn.type = 'button';
+    minBtn.textContent = '−';
+    minBtn.title = 'Minimise (click the tray icon to bring her back)';
+    minBtn.setAttribute('aria-label', 'Minimise overlay');
+    minBtn.dataset.overlayInteractive = '';
+    minBtn.addEventListener('click', (e) => { e.stopPropagation(); minimize(); });
+    document.body.append(minBtn);
+  }
 
   function hideBubble() { bubble.hidden = true; dismiss?.(); }
 
@@ -155,12 +186,19 @@ export function startOverlay(api, characters = null) {
   }
 
   addEventListener('mousemove', (e) => {
+    // The mouseup can be lost (e.g. released over another window); without this the next
+    // hover would start a "drag" and the overlay would follow the cursor.
+    if (pointerDown && (e.buttons & 1) === 0) {
+      if (dragging) bridge?.dragEnd();
+      pointerDown = null; dragTarget = null; dragging = false;
+    }
     if (pointerDown && !dragging && !isClickGesture(pointerDown, e)) {
       dragging = true;
       bridge?.dragStart();
     }
-    // Mid-stroke the cursor may slide off her; keep the window interactive until release.
-    if (dragging || petPointerId !== null || performance.now() - lastCheck < 50) return;
+    // Mid-press or mid-stroke the cursor may slide off her; keep the window interactive
+    // until release, or the mouseup goes to the window underneath.
+    if (pointerDown || dragging || petPointerId !== null || performance.now() - lastCheck < 50) return;
     lastCheck = performance.now();
     const overUi = isOverInteractiveUi(e.target);
     const overCharacter = sessionUI.getMode() === 'character' && api.isOverHer(e.clientX, e.clientY);

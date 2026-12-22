@@ -9,7 +9,12 @@ const { computeExpandedBounds, computeCollapsedBounds, collapsedOrigin } = requi
 const { createPaseoSessionBridge, readPaseoConfig } = require('./paseo-sessions.js');
 const characters = require('../spike/pose-viewer/characters.json');
 
-const OVERLAY_URL = process.env.OVERLAY_URL || 'http://127.0.0.1:9870/?overlay=1';
+// Once Windows reports the window as occluded (screen lock/sleep, a full-screen app, being
+// parked off-screen), Chromium stops delivering mousedown to this non-focusable transparent
+// window after it reappears: she ignores clicks and drags, and looks hung. Opt out.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+
+const OVERLAY_URL =process.env.OVERLAY_URL || 'http://127.0.0.1:9870/?overlay=1';
 const WIDTH = 360, HEIGHT = 480, PANEL_WIDTH = 340, MARGIN = 12;
 const captureArg = process.argv.indexOf('--capture'); // dev aid: --capture <file.png> saves a screenshot after 20 s
 const capturePath = captureArg > 0 ? process.argv[captureArg + 1] : null;
@@ -142,7 +147,7 @@ function buildTrayMenu() {
       },
     },
     { label: 'Mute voice', type: 'checkbox', checked: muted, click: (item) => { muted = item.checked; win.webContents.send('overlay:mute', muted); } },
-    { label: win.isVisible() ? 'Hide' : 'Show', click: () => { win.isVisible() ? win.hide() : win.showInactive(); buildTrayMenu(); } },
+    { label: overlayHidden ? 'Show' : 'Hide', click: () => { overlayHidden ? restoreOverlay() : minimizeOverlay(); } },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
   ]));
@@ -201,9 +206,10 @@ ipcMain.on('overlay:character', (_e, id) => {
 ipcMain.handle('overlay:get-mute', () => muted);
 ipcMain.handle('overlay:get-mode', () => overlayMode);
 ipcMain.on('overlay:set-mode', (_e, mode) => saveOverlayMode(String(mode)));
-ipcMain.handle('overlay:panel-open', (_e, open, expand) => setPanelState(open, expand !== false));
+ipcMain.handle('overlay:panel-open', (_e, open, expand) =>
+  (open && overlayHidden) ? { open: false, side: panelSide } : setPanelState(open, expand !== false));
 ipcMain.on('overlay:interactive', (_e, on) => {
-  if (!win) return;
+  if (!win || overlayHidden) return;
   win.setIgnoreMouseEvents(!on, { forward: true });
 });
 ipcMain.on('overlay:drag-start', () => {
@@ -223,6 +229,34 @@ ipcMain.on('overlay:drag-start', () => {
     win.setBounds({ x, y, ...intendedSize });
   }, 16);
 });
+// "−" button / tray Hide: tuck the overlay away; the tray icon (click, or Show) brings it back.
+// The window is parked far off-screen rather than hidden:
+// - win.hide() + showInactive() makes Chromium swallow the first mousedown of this
+//   non-focusable transparent window, so she silently stops responding to clicks;
+// - Electron 45 crashed (access violation) twice while testing setOpacity(0) + full click-through.
+let overlayHidden = false, parkedFrom = null;
+function minimizeOverlay() {
+  if (!win || overlayHidden) return;
+  clearInterval(dragTimer);
+  dragTimer = null;
+  if (panelOpen) setPanelState(false);
+  overlayHidden = true;
+  parkedFrom = win.getBounds();
+  const left = Math.min(...screen.getAllDisplays().map((d) => d.bounds.x));
+  win.setIgnoreMouseEvents(true, { forward: true });
+  win.setBounds({ ...intendedSize, x: left - intendedSize.width - 4000, y: parkedFrom.y });
+  win.webContents.send('overlay:visibility', false);
+  buildTrayMenu();
+}
+function restoreOverlay() {
+  if (!win || !overlayHidden) return;
+  overlayHidden = false;
+  win.setBounds({ ...intendedSize, x: parkedFrom.x, y: parkedFrom.y });
+  win.setIgnoreMouseEvents(true, { forward: true });
+  win.webContents.send('overlay:visibility', true);
+  buildTrayMenu();
+}
+ipcMain.on('overlay:minimize', minimizeOverlay);
 ipcMain.on('overlay:drag-end', () => {
   clearInterval(dragTimer);
   dragTimer = null;
@@ -248,7 +282,8 @@ if (!app.requestSingleInstanceLock()) {
     });
     createWindow();
     tray = new Tray(trayIcon());
-    tray.setToolTip('Dream Journey');
+    tray.setToolTip('Dream Journey (click to show)');
+    tray.on('click', restoreOverlay);
     buildTrayMenu();
   });
   app.on('before-quit', () => { paseoBridge?.dispose(); });
