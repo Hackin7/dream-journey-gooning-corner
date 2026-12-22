@@ -58,7 +58,8 @@ export function startOverlay(api, characters = null) {
   });
 
   // Hidden/shown from the tray as well: main leaves it click-through either way.
-  bridge?.onVisibility?.(() => {
+  bridge?.onVisibility?.((visible) => {
+    if (!visible) sessionUI.closePanel();
     syncClickThrough();
     pointerDown = null; dragTarget = null; dragging = false;
   });
