@@ -15,7 +15,7 @@ const captureArg = process.argv.indexOf('--capture'); // dev aid: --capture <fil
 const capturePath = captureArg > 0 ? process.argv[captureArg + 1] : null;
 
 let win = null, tray = null, dragTimer = null, muted = false;
-let panelOpen = false, panelSide = 'left', overlayMode = 'character';
+let panelOpen = false, panelExpanded = false, panelSide = 'left', overlayMode = 'character';
 let paseoBridge = null;
 
 const PASEO_HOME = process.env.PASEO_HOME || path.join(os.homedir(), '.paseo');
@@ -71,47 +71,50 @@ function initialPosition() {
 function savePosition() {
   if (!win) return;
   const [x, y] = win.getPosition();
-  const origin = collapsedOrigin({ x, y, panelWidth: PANEL_WIDTH, panelOpen, side: panelSide });
+  const origin = collapsedOrigin({ x, y, panelWidth: PANEL_WIDTH, panelOpen: panelOpen && panelExpanded, side: panelSide });
   fs.writeFileSync(positionFile(), JSON.stringify(origin));
 }
 
+let intendedSize = { width: WIDTH, height: HEIGHT };
+
 function applyBounds(bounds) {
   if (!win) return;
+  intendedSize = { width: Math.round(bounds.width), height: Math.round(bounds.height) };
   win.setResizable(true);
-  win.setBounds({
-    x: Math.round(bounds.x),
-    y: Math.round(bounds.y),
-    width: Math.round(bounds.width),
-    height: Math.round(bounds.height),
-  });
+  win.setBounds({ x: Math.round(bounds.x), y: Math.round(bounds.y), ...intendedSize });
   win.setResizable(false);
 }
 
-function setPanelState(open) {
+// expand=false keeps the window as-is (Tasks mode draws the chat over the card's own spot).
+function setPanelState(open, expand = true) {
   if (!win) return { open: false, side: panelSide };
   const wantOpen = !!open;
   if (wantOpen === panelOpen) return { open: panelOpen, side: panelSide };
   const current = win.getBounds();
+  const workArea = screen.getDisplayMatching(current).workArea;
   if (wantOpen) {
-    const workArea = screen.getDisplayMatching(current).workArea;
-    const expanded = computeExpandedBounds({
-      x: current.x, y: current.y, collapsedWidth: WIDTH, height: HEIGHT, panelWidth: PANEL_WIDTH, workArea,
-    });
     panelOpen = true;
-    panelSide = expanded.side;
-    applyBounds(expanded);
+    panelExpanded = !!expand;
+    if (panelExpanded) {
+      const expanded = computeExpandedBounds({
+        x: current.x, y: current.y, collapsedWidth: WIDTH, height: HEIGHT, panelWidth: PANEL_WIDTH, workArea,
+      });
+      panelSide = expanded.side;
+      applyBounds(expanded);
+    }
     win.setFocusable(true);
     win.setIgnoreMouseEvents(false, { forward: true });
     win.focus();
   } else {
-    const workArea = screen.getDisplayMatching(current).workArea;
-    const collapsed = computeCollapsedBounds({
-      x: current.x, y: current.y, collapsedWidth: WIDTH, height: HEIGHT, panelWidth: PANEL_WIDTH, side: panelSide, workArea,
-    });
     panelOpen = false;
     if (win.isFocused()) win.blur();
     win.setFocusable(false);
-    applyBounds(collapsed);
+    if (panelExpanded) {
+      applyBounds(computeCollapsedBounds({
+        x: current.x, y: current.y, collapsedWidth: WIDTH, height: HEIGHT, panelWidth: PANEL_WIDTH, side: panelSide, workArea,
+      }));
+    }
+    panelExpanded = false;
     win.setIgnoreMouseEvents(true, { forward: true });
   }
   return { open: panelOpen, side: panelSide };
@@ -158,6 +161,9 @@ function createWindow() {
   });
   win.setAlwaysOnTop(true, 'floating');
   win.setIgnoreMouseEvents(true, { forward: true });
+  // With fractional display scaling Windows can create a non-resizable transparent window
+  // larger than requested (e.g. 384x492 at 150%); pin the exact size the layout math assumes.
+  applyBounds({ ...win.getBounds(), width: WIDTH, height: HEIGHT });
 
   const origin = new URL(OVERLAY_URL).origin;
   win.webContents.on('will-navigate', (event, url) => {
@@ -195,7 +201,7 @@ ipcMain.on('overlay:character', (_e, id) => {
 ipcMain.handle('overlay:get-mute', () => muted);
 ipcMain.handle('overlay:get-mode', () => overlayMode);
 ipcMain.on('overlay:set-mode', (_e, mode) => saveOverlayMode(String(mode)));
-ipcMain.handle('overlay:panel-open', (_e, open) => setPanelState(open));
+ipcMain.handle('overlay:panel-open', (_e, open, expand) => setPanelState(open, expand !== false));
 ipcMain.on('overlay:interactive', (_e, on) => {
   if (!win) return;
   win.setIgnoreMouseEvents(!on, { forward: true });
@@ -207,7 +213,14 @@ ipcMain.on('overlay:drag-start', () => {
   clearInterval(dragTimer);
   dragTimer = setInterval(() => {
     const p = screen.getCursorScreenPoint();
-    win.setPosition(p.x - offset.x, p.y - offset.y);
+    // setPosition at fractional display scaling (e.g. 150%) rounds the size up on every
+    // call, so a drag grows the window; setBounds re-asserts the intended size each tick.
+    // Keep her fully on the display under the cursor, so later panel open/close
+    // never has to pull the window back on-screen (which visibly shifts her).
+    const a = screen.getDisplayNearestPoint(p).workArea;
+    const x = Math.max(a.x, Math.min(p.x - offset.x, a.x + a.width - intendedSize.width));
+    const y = Math.max(a.y, Math.min(p.y - offset.y, a.y + a.height - intendedSize.height));
+    win.setBounds({ x, y, ...intendedSize });
   }, 16);
 });
 ipcMain.on('overlay:drag-end', () => {

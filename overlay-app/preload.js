@@ -9,7 +9,7 @@ contextBridge.exposeInMainWorld('overlayBridge', {
   saveCharacter: (id) => ipcRenderer.send('overlay:character', String(id)),
   getMute: () => ipcRenderer.invoke('overlay:get-mute'),
   onMute: (callback) => ipcRenderer.on('overlay:mute', (_event, muted) => callback(!!muted)),
-  setPanelOpen: (open) => ipcRenderer.invoke('overlay:panel-open', !!open),
+  setPanelOpen: (open, expand = true) => ipcRenderer.invoke('overlay:panel-open', !!open, expand !== false),
   getOverlayMode: () => ipcRenderer.invoke('overlay:get-mode'),
   setOverlayMode: (mode) => ipcRenderer.send('overlay:set-mode', String(mode)),
   onOverlayMode: (callback) => ipcRenderer.on('overlay:mode', (_event, mode) => callback(String(mode))),

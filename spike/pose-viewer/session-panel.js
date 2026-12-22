@@ -223,6 +223,8 @@ export function createSessionUI({ bridge, onPanelStateChange = () => {} } = {}) 
 
   function setMode(next, { persist = true } = {}) {
     if (next !== 'character' && next !== 'tasks') return;
+    // The window was sized for the old mode's panel layout; reopen fresh in the new mode.
+    if (panelOpen && next !== mode) closePanel();
     mode = next;
     localStorage.setItem(SAVED_MODE, mode);
     if (persist) bridge?.setOverlayMode?.(mode);
@@ -255,7 +257,8 @@ export function createSessionUI({ bridge, onPanelStateChange = () => {} } = {}) 
       panelOpen = true;
       if (bridge?.setPanelOpen) {
         try {
-          const state = await bridge.setPanelOpen(true);
+          // Tasks mode shows the chat over the card's own spot, so the window keeps its size.
+          const state = await bridge.setPanelOpen(true, mode !== 'tasks');
           if (state?.side) panelSide = state.side;
         } catch { /* fallback to default side */ }
       }
