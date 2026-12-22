@@ -254,8 +254,17 @@ export function startOverlay(api, characters = null) {
       petLastHeart = performance.now();
       spawnPetHeart(e.clientX, e.clientY);
     });
+    const endPet = (e) => {
+      if (petPointerId !== e.pointerId) return;
+      petPointerId = null; petLast = null;
+      document.body.classList.remove('pet-active');
+      api.onPet({ type: 'end' });
+      setInteractive(isOverInteractiveUi(e.target) ||
+        (sessionUI.getMode() === 'character' && api.isOverHer(e.clientX, e.clientY)));
+    };
     addEventListener('pointermove', (e) => {
       if (!petMode || petPointerId !== e.pointerId || !petLast) return;
+      if ((e.buttons & 1) === 0) { endPet(e); return; }
       const dx = e.clientX - petLast[0], dy = e.clientY - petLast[1];
       const dist = Math.hypot(dx, dy);
       if (dist > 1) {
@@ -268,14 +277,6 @@ export function startOverlay(api, characters = null) {
         }
       }
     });
-    const endPet = (e) => {
-      if (petPointerId !== e.pointerId) return;
-      petPointerId = null; petLast = null;
-      document.body.classList.remove('pet-active');
-      api.onPet({ type: 'end' });
-      setInteractive(isOverInteractiveUi(e.target) ||
-        (sessionUI.getMode() === 'character' && api.isOverHer(e.clientX, e.clientY)));
-    };
     addEventListener('pointerup', endPet);
     addEventListener('pointercancel', endPet);
   }
