@@ -251,7 +251,10 @@ function minimizeOverlay() {
 function restoreOverlay() {
   if (!win || !overlayHidden) return;
   overlayHidden = false;
-  win.setBounds({ ...intendedSize, x: parkedFrom.x, y: parkedFrom.y });
+  const a = screen.getDisplayNearestPoint(parkedFrom).workArea;
+  const x = Math.max(a.x, Math.min(parkedFrom.x, a.x + a.width - intendedSize.width));
+  const y = Math.max(a.y, Math.min(parkedFrom.y, a.y + a.height - intendedSize.height));
+  win.setBounds({ ...intendedSize, x, y });
   win.setIgnoreMouseEvents(true, { forward: true });
   win.webContents.send('overlay:visibility', true);
   buildTrayMenu();
