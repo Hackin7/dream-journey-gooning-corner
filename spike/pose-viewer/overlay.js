@@ -108,6 +108,45 @@ export function startOverlay(api, characters = null) {
     }
   }
 
+  // Pet mode (♥ Pet button): pressing on her pets her instead of dragging the window
+  // or toggling the session panel. Only offered when the renderer supports onPet.
+  let petMode = false, petPointerId = null, petLast = null, petLastHeart = 0;
+  const viewEl = document.getElementById('view');
+
+  function spawnPetHeart(clientX, clientY) {
+    if (!viewEl) return;
+    const r = viewEl.getBoundingClientRect();
+    const el = document.createElement('span');
+    el.className = 'pet-heart';
+    el.textContent = Math.random() < 0.78 ? '♥' : '✦';
+    el.style.left = `${clientX - r.left}px`;
+    el.style.top = `${clientY - r.top}px`;
+    el.style.setProperty('--dx', `${Math.round((Math.random() - 0.5) * 34)}px`);
+    viewEl.appendChild(el);
+    el.addEventListener('animationend', () => el.remove(), { once: true });
+  }
+
+  let petBtn = null;
+  if (api.onPet) {
+    petBtn = document.createElement('button');
+    petBtn.id = 'petOverlay';
+    petBtn.type = 'button';
+    petBtn.dataset.overlayInteractive = '';
+    petBtn.setAttribute('aria-pressed', 'false');
+    petBtn.textContent = '♥ Pet';
+    petBtn.title = 'Toggle Pet mode (rub her to pet instead of moving the window or opening chat)';
+    petBtn.addEventListener('click', () => {
+      petMode = !petMode;
+      petPointerId = null; petLast = null;
+      document.body.classList.toggle('petting', petMode);
+      document.body.classList.remove('pet-active');
+      petBtn.classList.toggle('on', petMode);
+      petBtn.setAttribute('aria-pressed', String(petMode));
+      if (!petMode) api.onPet({ type: 'end' });
+    });
+    document.body.appendChild(petBtn);
+  }
+
   function isOverInteractiveUi(target) {
     if (!target || typeof target.closest !== 'function') return false;
     return (!bubble.hidden && bubble.contains(target)) ||
@@ -120,13 +159,14 @@ export function startOverlay(api, characters = null) {
       dragging = true;
       bridge?.dragStart();
     }
-    if (dragging || performance.now() - lastCheck < 50) return;
+    // Mid-stroke the cursor may slide off her; keep the window interactive until release.
+    if (dragging || petPointerId !== null || performance.now() - lastCheck < 50) return;
     lastCheck = performance.now();
     const overUi = isOverInteractiveUi(e.target);
     const overCharacter = sessionUI.getMode() === 'character' && api.isOverHer(e.clientX, e.clientY);
     setInteractive(overUi || overCharacter);
   });
-  document.addEventListener('mouseleave', () => { if (!dragging) setInteractive(false); });
+  document.addEventListener('mouseleave', () => { if (!dragging && petPointerId === null) setInteractive(false); });
 
   addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
@@ -139,6 +179,7 @@ export function startOverlay(api, characters = null) {
     }
     if (isOverInteractiveUi(e.target)) return;
     if (sessionUI.getMode() !== 'character') return;
+    if (petMode) return; // the pointer handlers below pet her instead
     const overCharacter = interactive || api.isOverHer(e.clientX, e.clientY);
     if (!overCharacter) return;
     pointerDown = { screenX: e.screenX, screenY: e.screenY, clientX: e.clientX, clientY: e.clientY };
@@ -162,6 +203,43 @@ export function startOverlay(api, characters = null) {
   });
 
   bubble.addEventListener('click', hideBubble);
+
+  if (api.onPet) {
+    addEventListener('pointerdown', (e) => {
+      if (!petMode || e.button > 0 || isOverInteractiveUi(e.target)) return;
+      if (sessionUI.getMode() !== 'character' || !(interactive || api.isOverHer(e.clientX, e.clientY))) return;
+      petPointerId = e.pointerId;
+      petLast = [e.clientX, e.clientY];
+      document.body.classList.add('pet-active');
+      api.onPet({ type: 'start', x: e.clientX, y: e.clientY, dx: 0, dy: 0, dist: 0 });
+      petLastHeart = performance.now();
+      spawnPetHeart(e.clientX, e.clientY);
+    });
+    addEventListener('pointermove', (e) => {
+      if (!petMode || petPointerId !== e.pointerId || !petLast) return;
+      const dx = e.clientX - petLast[0], dy = e.clientY - petLast[1];
+      const dist = Math.hypot(dx, dy);
+      if (dist > 1) {
+        petLast = [e.clientX, e.clientY];
+        api.onPet({ type: 'move', x: e.clientX, y: e.clientY, dx, dy, dist });
+        const nowMs = performance.now();
+        if (nowMs - petLastHeart > 180) {
+          petLastHeart = nowMs;
+          spawnPetHeart(e.clientX, e.clientY);
+        }
+      }
+    });
+    const endPet = (e) => {
+      if (petPointerId !== e.pointerId) return;
+      petPointerId = null; petLast = null;
+      document.body.classList.remove('pet-active');
+      api.onPet({ type: 'end' });
+      setInteractive(isOverInteractiveUi(e.target) ||
+        (sessionUI.getMode() === 'character' && api.isOverHer(e.clientX, e.clientY)));
+    };
+    addEventListener('pointerup', endPet);
+    addEventListener('pointercancel', endPet);
+  }
 
   // ◀ ▶ character switcher, shown while the pointer is over the overlay.
   if (characters && characters.list.length > 1) {

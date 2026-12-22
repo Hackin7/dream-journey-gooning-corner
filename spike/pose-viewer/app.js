@@ -796,7 +796,7 @@ const loader = new MMDLoader();
 let vtuber = false, savedStudio = null;
 let vtuberBase = null, vtuberHair = [], lastFrame = 0;
 let vtuberPoseName = 'Clasped', vtuberFaceName = 'Neutral';
-let petMode = false, petPointerId = null, petLast = null, petEnergy = 0, petTilt = 0, petNod = 0, petLastHeart = 0;
+let petMode = false, petPointerId = null, petLast = null, petEnergy = 0, petTilt = 0, petNod = 0, petLastHeart = 0, overlayPetting = false;
 const PET_FACE = { にっこり: 0.9, にこ: 0.85, にこり口: 0.75, でれ: 0.6 };
 const _idleE = new THREE.Euler(), _idleQ = new Q(), _idleTargetQ = new Q(), _idleTargetP = new V3();
 const VTUBER_IDLE_BONES = ['グルーブ', '上半身', '上半身2', '上半身3', '首', '頭', '両目', '左肩', '右肩', '左腕', '右腕', '左ひじ', '右ひじ', '左手首', '右手首', '左耳', '右耳'];
@@ -977,7 +977,7 @@ renderer.domElement.addEventListener('pointercancel', endPet);
 function tickVtuberIdle(now, dt) {
   if (!vtuberBase) return;
   const alpha = 1 - Math.exp(-dt * 5.5);
-  petEnergy = Math.max(0, petEnergy - dt * (petPointerId !== null ? 0.15 : 0.65));
+  petEnergy = Math.max(0, petEnergy - dt * (petPointerId !== null || overlayPetting ? 0.15 : 0.65));
   petTilt *= Math.exp(-dt * 5);
   petNod *= Math.exp(-dt * 6);
   const targetFace = FACES[vtuberFaceName] || {}, talking = speech.isActive();
@@ -1206,6 +1206,19 @@ function overlayModelReady() {
       ray.setFromCamera(ndc, camera);
       return ray.intersectObject(mesh, false).length > 0;
     },
+    onPet(ev) {
+      if (ev.type === 'start') {
+        overlayPetting = true;
+        petEnergy = Math.min(1, petEnergy + 0.45);
+        petNod = Math.min(1, petNod + 0.65);
+      } else if (ev.type === 'move') {
+        petEnergy = Math.min(1, petEnergy + ev.dist * 0.006);
+        petTilt = THREE.MathUtils.clamp(petTilt + ev.dx * 0.015, -1, 1);
+        petNod = Math.min(1, petNod + ev.dist * 0.008);
+      } else if (ev.type === 'end') {
+        overlayPetting = false;
+      }
+    },
   }, overlayCharacters);
 }
 if (OVERLAY) document.body.classList.add('overlay');
@@ -1213,8 +1226,8 @@ switchTab(true);
 
 renderer.setAnimationLoop((t) => {
   const now = t / 1000;
-  if (OVERLAY) { // 30 fps while she reacts or talks, 10 fps idle
-    const fps = overlayActive || speech.isActive() ? 30 : 10;
+  if (OVERLAY) { // 30 fps while she reacts, talks, or is being petted; 10 fps idle
+    const fps = overlayActive || speech.isActive() || overlayPetting || petEnergy > 0.01 ? 30 : 10;
     if (now - lastRender < 1 / fps - 0.002) return;
     lastRender = now;
   }

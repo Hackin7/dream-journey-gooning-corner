@@ -18,6 +18,7 @@ try {
   const character = characters.current;
   document.title = `${character.name} — overlay`;
   let face = 'Neutral', faces = {};
+  let petting = false, petEnergy = 0, petTilt = 0, petNod = 0;
   startOverlay({
     play: (bytes) => audio.play(bytes),
     setFace: (name) => { face = name; },
@@ -32,6 +33,19 @@ try {
       const gl = app.renderer.gl;
       gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
       return pixel[3] > 24;
+    },
+    onPet(ev) {
+      if (ev.type === 'start') {
+        petting = true;
+        petEnergy = Math.min(1, petEnergy + 0.45);
+        petNod = Math.min(1, petNod + 0.65);
+      } else if (ev.type === 'move') {
+        petEnergy = Math.min(1, petEnergy + ev.dist * 0.006);
+        petTilt = Math.max(-1, Math.min(1, petTilt + ev.dx * 0.015));
+        petNod = Math.min(1, petNod + ev.dist * 0.008);
+      } else if (ev.type === 'end') {
+        petting = false;
+      }
     },
   }, characters);
 
@@ -66,13 +80,29 @@ try {
   internal.on('beforeModelUpdate', () => {
     const dt = Math.min(app.ticker.elapsedMS / 1000, 0.1);
     elapsed += dt;
+    petEnergy = Math.max(0, petEnergy - dt * (petting ? 0.15 : 0.65));
+    petTilt *= Math.exp(-dt * 5);
+    petNod *= Math.exp(-dt * 6);
     const blinkTime = elapsed - blinkAt;
     const blink = blinkTime < 0 ? 1 : Math.min(1, Math.abs(blinkTime - 0.09) / 0.09);
     if (blinkTime > 0.18) blinkAt = elapsed + 3 + Math.random() * 3;
-    for (const [id, value] of Object.entries(faces[face] || faces.Neutral)) {
+    const baseFace = faces[face] || faces.Neutral;
+    const smileFace = faces.Smile || baseFace;
+    const ids = new Set([...Object.keys(baseFace), ...Object.keys(smileFace)]);
+    for (const id of ids) {
+      const baseVal = baseFace[id] ?? 0;
+      const smileVal = smileFace[id] ?? baseVal;
+      const value = baseVal + (smileVal - baseVal) * petEnergy;
       currentFace[id] = (currentFace[id] ?? core.getParameterValueById(id)) +
         (value - (currentFace[id] ?? core.getParameterValueById(id))) * (1 - Math.exp(-dt * 12));
       setParameter(id, currentFace[id]);
+    }
+    if (petEnergy > 0.005 || Math.abs(petTilt) > 0.005 || petNod > 0.005) {
+      const addParam = (id, delta) => { if (parameters.has(id)) core.setParameterValueById(id, core.getParameterValueById(id) + delta); };
+      addParam('ParamAngleX', petTilt * 10);
+      addParam('ParamAngleY', -(petEnergy * 6 + petNod * 5));
+      addParam('ParamAngleZ', petTilt * 12);
+      addParam('ParamCheek', petEnergy * 0.6);
     }
     for (const id of ['ParamEyeLOpen', 'ParamEyeROpen']) setParameter(id, (currentFace[id] ?? 1) * blink);
     setParameter('ParamMouthOpenY', audio.mouth(dt));
@@ -106,7 +136,7 @@ try {
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { app.resize(); fit(); }).observe(view);
   app.ticker.maxFPS = 30;
   app.ticker.add(() => {
-    app.ticker.maxFPS = active || audio.isActive() ? 30 : 15;
+    app.ticker.maxFPS = active || audio.isActive() || petting || petEnergy > 0.01 ? 30 : 15;
     model.update(Math.min(app.ticker.elapsedMS, 100));
   }, undefined, PIXI.UPDATE_PRIORITY.HIGH);
   status.hidden = true;
